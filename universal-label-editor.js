@@ -310,7 +310,6 @@
           if (!saved || !modal.isConnected) return;
           activeProfileId = String(saved.id || activeProfileId);
           profileNameEdited = false;
-          api.toast?.('Perfil provisional guardado en este negocio y dispositivo.', 'ok');
           render();
         } catch (error) {
           api.toast?.(error.message || 'No se pudo guardar el perfil.', 'err');

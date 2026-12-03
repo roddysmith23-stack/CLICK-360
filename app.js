@@ -1268,8 +1268,16 @@ function parseMoney(value) {
       actionLock.release();
     }
   }
-  async function commitScopedPrintSetting(previousState,moduleName,record){
-    if(!window.click360SparkOperationalSession)return {ok:save()};
+  async function commitScopedPrintSetting(previousState,moduleName,record,{confirmLegacy=false}={}){
+    if(!window.click360SparkOperationalSession){
+      if(!confirmLegacy)return {ok:save()};
+      const canonical=window.CLICK360_MODULAR_PERSISTENCE.canonicalJson;
+      const expected=canonical(record);
+      return commitCriticalMutation(previousState,'print_settings_updated',next=>{
+        const actual=(next.settings?.[moduleName]||[]).find(item=>item.id===record.id&&item.businessId===record.businessId);
+        return Boolean(actual&&canonical(actual)===expected);
+      });
+    }
     const previous=(previousState.settings?.[moduleName]||[]).find(item=>item.id===record.id&&item.businessId===record.businessId);
     return commitCriticalMutation(previousState,'print_settings_updated',()=>false,{sparkCommand:()=>
       window.CLICK360_MODULAR_UI_ADAPTER.scopedSettingsCommand({identity:window.click360SparkOperationalSession.identity,
@@ -11840,7 +11848,6 @@ function parseMoney(value) {
        };
        state.settings ||= {};
        state.settings.labelTemplates ||= [];
-	       const previousTemplates = JSON.parse(JSON.stringify(state.settings.labelTemplates || []));
 	       const previousTemplateId = activeTemplateId;
 	       const index = state.settings.labelTemplates.findIndex((template) =>
 	         template.id === tpl.id && (template.businessId === editorBusinessId
@@ -11854,15 +11861,15 @@ function parseMoney(value) {
 	         refreshInventoryTemplateSection();
 	         return tpl;
 	       }
-	       if(!(await commitScopedPrintSetting(previousState,'labelTemplates',tpl)).ok) {
-	          if(!window.click360SparkOperationalSession)state.settings.labelTemplates = previousTemplates;
+	       const result=await commitScopedPrintSetting(previousState,'labelTemplates',tpl,{confirmLegacy:true});
+	       if(!result.ok) {
 	          activeTemplateId = previousTemplateId;
 	          window.click360RecordTelemetry?.('template_save_failure', { requestId: tpl.id, errorCode: 'local_save_rejected' }).catch?.(() => {});
 	          refreshTemplateSelect();
 	          refreshInventoryTemplateSection();
 	          return null;
 	       }
-	       if (!silent) toast('Plantilla guardada correctamente', 'ok');
+	       if (!silent) toast(result.pending ? 'Plantilla guardada en este dispositivo, pendiente de sincronizar.' : 'Plantilla guardada correctamente', 'ok');
 	       refreshTemplateSelect();
 	       refreshInventoryTemplateSection();
 	       return tpl;
@@ -13355,8 +13362,11 @@ function parseMoney(value) {
         const index = state.settings.labelTemplates.findIndex((item) => item.id === template.id && item.businessId === businessId);
         if (index >= 0) state.settings.labelTemplates[index] = template; else state.settings.labelTemplates.push(template);
         addAudit('universal_label_template_saved', { templateId:template.id, businessId, renderer:'universal-mm-v2' });
-        if (!(await commitScopedPrintSetting(previousState,'labelTemplates',template)).ok) { toast('No se pudo guardar la plantilla en este dispositivo.', 'err'); return null; }
-        refreshInventoryTemplateSection(); toast('Plantilla del lienzo guardada.', 'ok'); return template;
+        const result = await commitScopedPrintSetting(previousState,'labelTemplates',template,{confirmLegacy:true});
+        if (!result.ok) { toast('No se pudo confirmar el guardado de la plantilla.', 'err'); return null; }
+        refreshInventoryTemplateSection();
+        toast(result.pending ? 'Plantilla guardada en este dispositivo, pendiente de sincronizar.' : 'Plantilla del lienzo guardada.', 'ok');
+        return template;
       },
       deleteTemplate:async (templateId) => {
         if (!editorBusinessIsActive()) { toast('El negocio activo cambió. Reabre el lienzo.', 'err'); return false; }
@@ -13383,7 +13393,8 @@ function parseMoney(value) {
         const index = state.settings.labelProfiles.findIndex((item) => item.id === profile.id && item.businessId === businessId);
         if (index >= 0) state.settings.labelProfiles[index] = profile; else state.settings.labelProfiles.push(profile);
         addAudit('universal_label_profile_saved', { profileId:profile.id, businessId, status:'provisional' });
-        if (!(await commitScopedPrintSetting(previousState,'labelProfiles',profile)).ok) { toast('No se pudo guardar el perfil.', 'err'); return null; }
+        const result = await commitScopedPrintSetting(previousState,'labelProfiles',profile,{confirmLegacy:true});
+        if (!result.ok) { toast('No se pudo confirmar el guardado del perfil.', 'err'); return null; }
         const localState = loadPrintDeviceState(businessId);
         const calibrationKey = window.CLICK360_SMART_PRINT?.universalCalibrationKey(profile.id);
         const geometryFingerprint = window.CLICK360_SMART_PRINT?.universalPaperGeometryFingerprint(sharedPaper) || '';
@@ -13400,6 +13411,7 @@ function parseMoney(value) {
           };
         }
         savePrintDeviceState({ ...localState, universalProfileId:profile.id, calibrations }, businessId);
+        toast(result.pending ? 'Perfil guardado en este dispositivo, pendiente de sincronizar.' : 'Perfil provisional guardado.', 'ok');
         return deviceProfile(profile);
       },
       print: async (universalDocument, providerId) => {
