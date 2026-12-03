@@ -434,9 +434,15 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
     await field.press('Tab');
   };
   const save = async (selector, name) => {
+    await page.locator('#toast').evaluate(element => { element.textContent = ''; });
     page.once('dialog', dialog => dialog.accept(name));
     await page.locator(selector).click();
-    await page.getByText(/Plantilla (del lienzo guardada|guardada correctamente)/).last().waitFor();
+    const confirmation = selector === '#saveTemplateAsNewBtn' ? 'Plantilla guardada correctamente' : 'Plantilla del lienzo guardada.';
+    try {
+      await page.waitForFunction(expected => document.querySelector('#toast')?.textContent === expected, confirmation);
+    } catch (error) {
+      throw new Error(`Save ${name} did not confirm: ${await page.locator('#toast').textContent()}`, { cause:error });
+    }
     return saved(name);
   };
   const open = async () => {
@@ -524,9 +530,11 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
   await page.waitForFunction(() => window.qaPrintCaptures.length === 2);
   const proof = await page.evaluate(() => window.qaPrintCaptures);
   assertStrict.deepEqual(proof, Array.from({length:2}, () => Array.from({length:2}, () => ({ width:'92mm', height:'64mm' }))));
-  const download = page.waitForEvent('download', { timeout:30000 });
+  const download = page.waitForEvent('download', { timeout:30000 }).catch(() => null);
   await page.locator('#ulcPrint').click();
-  const file = await (await download).path();
+  const exported = await download;
+  assert(exported, `PDF download missing: ${await page.locator('#toast').textContent()}`);
+  const file = await exported.path();
   const pdf = readFileSync(file).toString('latin1');
   const media = [...pdf.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)];
   assertStrict.equal(media.length, 2);
@@ -546,8 +554,10 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
     const fitted = await page.evaluate(() => {
       const area = document.querySelector('#ulcViewport').getBoundingClientRect();
       const label = document.querySelector('#ulcStage').getBoundingClientRect();
+      const workspace = document.querySelector('.ulcWorkspace').getBoundingClientRect();
       return label.left >= area.left - 1 && label.top >= area.top - 1
-        && label.right <= area.right + 1 && label.bottom <= area.bottom + 1;
+        && label.right <= area.right + 1 && label.bottom <= Math.min(area.bottom, workspace.bottom) + 1
+        && label.height >= 48;
     });
     assert(fitted, `Fitting must show the complete label at ${width}×${height}`);
   }

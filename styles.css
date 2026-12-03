@@ -1921,3 +1921,14 @@ body.has-modal #floatingCalcBtn{opacity:0!important;pointer-events:none!importan
 .ulcSheetPage{position:relative;background:#eee;color:#151515;overflow:hidden}
 .ulcSheetPage span{position:absolute;display:grid;place-items:center;border:1px solid #8a8a8a;overflow:hidden;font-size:11px}
 .ulcSheetPage span[data-status="filled"]{background:#f3d181;border-color:#7b5e25}
+@media(max-height:580px){
+  .universalLabelCanvasModal{display:flex;flex-direction:column}
+  .ulcHeader{flex:none;padding-block:6px}
+  .ulcWorkspace{display:flex;flex:1;flex-direction:column;overflow:auto}
+  .ulcCanvasRegion{order:-1;flex:none;height:min(100%,52dvh);min-height:0}
+  .ulcPanel{flex:none;overflow:auto}
+  .ulcPanel>summary,.ulcQuickPrint>summary{display:block;cursor:pointer}
+  .ulcPanel[open]{max-height:50dvh}
+  .ulcQuickPrint[open]{max-height:36dvh;overflow:auto}
+  .ulcFooter{flex:none}
+}

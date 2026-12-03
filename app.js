@@ -11927,7 +11927,16 @@ function parseMoney(value) {
 	      if (profile.businessId && profile.businessId !== editorBusinessId) {
 	        return toast('Ese perfil pertenece a otro negocio.', 'err');
 	      }
-	      const paper = profile.paper || {};
+        const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+        const universal = sourceProfile.universalPaper && canvasApi
+          ? resolveLabelPrintProfile(editorBusinessId, {}, sourceProfile.id)?.universalPaper : null;
+	      const paper = universal ? canvasApi.toPrintPaper({ paper:universal }) : profile.paper || {};
+        const draftPaper = canonicalDraft?.document.paper;
+        if (draftPaper && (Math.abs(draftPaper.widthMm - paper.labelWidthMm) >= 0.01
+          || Math.abs(draftPaper.heightMm - paper.labelHeightMm) >= 0.01)) {
+          refreshPrintProfileSelect();
+          return toast('El perfil tiene otro tamaño de adhesivo. Elige un perfil compatible con el diseño.', 'err');
+        }
 	      const design = profile.design || {};
 	      activePrintProfileId = profile.id || sourceProfile.id;
 	      $('#labelProfileSelect').value = activePrintProfileId;
@@ -11944,17 +11953,27 @@ function parseMoney(value) {
 	      $('#labelMarginRight').value = paper.marginRightMm || 0;
 	      $('#labelMarginBottom').value = paper.marginBottomMm || 0;
 	      $('#labelMarginLeft').value = paper.marginLeftMm || 0;
-	      $('#labelShape').value = paper.shape || 'rounded';
-	      $('#labelContentRotation').value = String(paper.contentRotation || 0);
+        if (!canonicalDraft && !universal) {
+	        $('#labelShape').value = paper.shape || 'rounded';
+	        $('#labelContentRotation').value = String(paper.contentRotation || 0);
+        }
 	      $('#labelDpi').value = String(paper.nominalDpi || 203);
 	      $('#labelMeasurementsConfirmed').checked = paper.measurementsConfirmed === true;
-	      $('#labelShowUrl').checked = design.showUrl === true;
-	      editorLayout.customText.visible = design.showUrl === true || editorLayout.customText.visible === true;
-	      if (design.elements && Object.keys(design.elements).length) editorLayout = normalizedLabelLayout(design.elements);
+        if (!canonicalDraft && !universal) {
+	        $('#labelShowUrl').checked = design.showUrl === true;
+	        editorLayout.customText.visible = design.showUrl === true || editorLayout.customText.visible === true;
+	        if (design.elements && Object.keys(design.elements).length) editorLayout = normalizedLabelLayout(design.elements);
+        }
 	      const output = $$('input[name="smartPrintOutput"]', labelEditorModal).find((input) => input.value === profile.outputMode);
 	      if (output && !output.disabled) output.checked = true;
 	      printDeviceState = savePrintDeviceState({ ...printDeviceState, selectedProfileId:activePrintProfileId }, editorBusinessId);
 	      loadCalibrationIntoForm();
+        if (universal) {
+          $('#labelXOffset').value = universal.xOffsetMm;
+          $('#labelYOffsetMm').value = universal.yOffsetMm;
+          if (canonicalDraft) canonicalDraft = { ...canonicalDraft, document:{ ...canonicalDraft.document,
+            paper:{ ...draftPaper, scaleX:universal.scaleX, scaleY:universal.scaleY } } };
+        }
 	      syncElementControls();
 	      updatePreview();
 	      refreshPrintProfileSelect();

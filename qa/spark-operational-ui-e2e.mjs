@@ -296,8 +296,11 @@ try{
     const paperPanel=page.locator('.ulcLeft');
     if(!await paperPanel.evaluate(panel=>panel.open))await paperPanel.locator('summary').first().click();
     await page.locator('#ulcContentRotation').selectOption('90');
+    await page.removeAllListeners('dialog');
+    page.once('dialog',dialog=>dialog.accept('Plantilla modular sintética'));
     await resetStatus();await page.locator('#ulcSaveTemplateAsNew').click();await confirmed();
-    const savedTemplate=await page.evaluate(()=>click360GetTenantState().settings.labelTemplates.find(t=>t.name==='Etiqueta universal'));
+    page.on('dialog',dialog=>dialog.accept().catch(()=>{}));
+    const savedTemplate=await page.evaluate(()=>click360GetTenantState().settings.labelTemplates.find(t=>t.name==='Plantilla modular sintética'));
     assert(savedTemplate?.id,'The actual editor projects its confirmed template');
     const serverTemplate=await record('labelTemplates',savedTemplate.id);
     const templateLedger=await record('operationLedger',serverTemplate.lastOperationId);

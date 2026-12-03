@@ -88,8 +88,26 @@
     // by default so nothing changes there); here we start them collapsed
     // only below the phone breakpoint so the label is visible without the
     // footer/side panels burying it (see the r37 mobile-canvas fix).
-    if (root.innerWidth <= 720) {
-      modalRoot.querySelectorAll('.ulcLeft, .ulcRight, .ulcQuickPrint').forEach((panel) => panel.removeAttribute('open'));
+    let compact = false;
+    const panels = [...modal.querySelectorAll('.ulcLeft, .ulcRight, .ulcQuickPrint')];
+    let widePanelStates = panels.map(panel => panel.open);
+    const updateCompactLayout = () => {
+      const next = root.innerWidth <= 720 || root.innerHeight <= 580;
+      if (next && !compact) {
+        widePanelStates = panels.map(panel => panel.open);
+        panels.forEach(panel => { panel.open = false; });
+      } else if (!next && compact) {
+        panels.forEach((panel, index) => { panel.open = widePanelStates[index]; });
+      }
+      compact = next;
+    };
+    updateCompactLayout();
+    if (typeof root.ResizeObserver === 'function') {
+      const observer = new root.ResizeObserver(() => {
+        if (modal.isConnected) updateCompactLayout();
+        else observer.disconnect();
+      });
+      observer.observe(modal);
     }
     const $ = (selector) => modalRoot.querySelector(selector);
     const $$ = (selector) => [...modalRoot.querySelectorAll(selector)];
@@ -433,16 +451,9 @@
       const style = getComputedStyle(viewport);
       const paddingX = parseFloat(style.paddingLeft || 0) + parseFloat(style.paddingRight || 0);
       const paddingY = parseFloat(style.paddingTop || 0) + parseFloat(style.paddingBottom || 0);
-      // Measure the rulers' real reserved space directly (they sit outside
-      // the stage's own box via negative offsets) instead of guessing --
-      // more robust across the desktop/mobile CSS variants than a constant.
-      const rulerTop = $('.ulcRulerTop');
-      const rulerLeft = $('.ulcRulerLeft');
-      const rulerReserveX = (rulerLeft?.offsetWidth || 28) + 4;
-      const rulerReserveY = (rulerTop?.offsetHeight || 20) + 4;
-      const safetyFactor = 0.96;
-      const availableWidth = Math.max(1, (viewport.clientWidth - paddingX - rulerReserveX) * safetyFactor);
-      const availableHeight = Math.max(1, (viewport.clientHeight - paddingY - rulerReserveY) * safetyFactor);
+      // The viewport padding already reserves space for both rulers.
+      const availableWidth = Math.max(1, (viewport.clientWidth - paddingX) * 0.96);
+      const availableHeight = Math.max(1, (viewport.clientHeight - paddingY) * 0.96);
       const mmToPxAt1x = 3.779527559;
       const fitZoom = Math.min(availableWidth / (paper.widthMm * mmToPxAt1x), availableHeight / (paper.heightMm * mmToPxAt1x));
       zoom = Math.max(0.01, Math.min(2, Math.floor(fitZoom * 100) / 100));

@@ -425,6 +425,39 @@
         'transform:none'
       ].join(';');
       try {
+        const artwork = job.media === 'label'
+          ? element.querySelector('.universalPrintLabels[data-renderer="universal-mm-v2"]') : null;
+        if (artwork) {
+          // The label engine already rendered every occupied cell. Compose
+          // those same rasters at their planned millimeters instead of
+          // asking a DOM screenshot to lay out the roll a second time.
+          const size = pdfSizeMm(job, element);
+          const dpi = Number(job.printPlan?.paper?.nominalDpi) || 203;
+          const px = Math.min(dpi / 25.4, 4096 / size.widthMm, 4096 / size.heightMm);
+          const pages = [...artwork.querySelectorAll('.labelPrintPage')];
+          const images = [];
+          for (const page of pages) {
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(size.widthMm * px);
+            canvas.height = Math.round(size.heightMm * px);
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            for (const cell of page.querySelectorAll('.labelPrintCell.filled')) {
+              const image = cell.querySelector('img');
+              if (!image) throw new Error('Falta el contenido de una etiqueta en el PDF.');
+              if (typeof image.decode === 'function') await image.decode();
+              if (!image.naturalWidth) throw new Error('La imagen de una etiqueta está vacía.');
+              const dimensions = ['left','top','width','height'].map(key => Number.parseFloat(cell.style[key]) * px);
+              ctx.drawImage(image, ...dimensions);
+            }
+            if (canvasInkBounds(canvas).nonWhite < 120) throw new Error('La página de etiquetas del PDF está vacía.');
+            const bytes = base64ToBytes(canvas.toDataURL('image/jpeg', 0.96).split(',')[1] || '');
+            images.push({ bytes, width:canvas.width, height:canvas.height });
+          }
+          downloadBlob(imagePdfBlob(images, size.widthMm, size.heightMm), job.filename || 'CLICK360.pdf');
+          return { status:'exported', provider:this.id };
+        }
         await waitForResources(element);
         const html2canvas = await ensureHtml2canvas();
         // Resolve dark-mode variables before rasterizing the print surface.
