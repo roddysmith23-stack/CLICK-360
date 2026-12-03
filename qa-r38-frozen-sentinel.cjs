@@ -4,8 +4,8 @@ const {createHash}=require('node:crypto');
 const base='7155238b4e0097c136d9ae9f4be291f25697f012';
 // Reviewed label-only changes retain an exact freeze on each file.
 const labelDigests=Object.freeze({
-  'universal-label-canvas.js':'e2e12ea5d75df521dfb67ca0497a6b691c3f93d8496ba69cfb8df005d0ed5b2d',
-  'universal-label-editor.js':'b86efccc690e65829304d9d23b3c934d2744090755b32dbe4d3bba68d489a623',
+  'universal-label-canvas.js':'adca282d8d405f3b9ee7af018f5e35e67c690f041e38487088110ee7e09cef60',
+  'universal-label-editor.js':'cfbbc4a061300f74f05a0e42746b45ede0652fdd04c7a7adbca0e022b4e1b4c1',
 });
 for(const file of ['firestore.rules','worker-data-boundary.js','v16-domain.js','p0-tenant-guard.js',
   'p2-restaurant-domain.js','p2-logistics-domain.js','safe-update.js','access-flow.js',

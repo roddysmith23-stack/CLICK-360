@@ -28,15 +28,17 @@
           <div class="ulcFields two"><label>Ancho mm<input id="ulcWidth" type="number" min="10" max="250" step="0.1"></label><label>Alto mm<input id="ulcHeight" type="number" min="10" max="400" step="0.1"></label></div>
           <div class="ulcFields two"><label>Columnas<input id="ulcColumns" type="number" min="1" max="12" step="1"></label><label>Filas<input id="ulcRows" type="number" min="1" max="100" step="1"></label></div>
           <div class="ulcFields two"><label>Gap X mm<input id="ulcGapX" type="number" min="0" max="50" step="0.1"></label><label>Gap Y mm<input id="ulcGapY" type="number" min="0" max="50" step="0.1"></label></div>
-          <div class="ulcFields two"><label>Orientacion<select id="ulcOrientation"><option value="portrait">Vertical</option><option value="landscape">Horizontal</option></select></label><label>DPI<input id="ulcDpi" type="number" min="72" max="1200" step="1"></label></div>
-          <details class="ulcMeasurement"><summary>Medicion y calibracion</summary><p>Perfil provisional por negocio y dispositivo. Mide antes de certificar.</p><label>Perfil de impresora<select id="ulcProfiles"><option value="">Perfil nuevo</option></select></label><label>Nombre del perfil<input id="ulcProfileName" maxlength="80" placeholder="Impresora / papel"></label><div class="ulcFields two"><label>Ancho total<input id="ulcMediaWidth" type="number" min="0" max="1000" step="0.1"></label><label>Pitch mm<input id="ulcPitch" type="number" min="0" max="500" step="0.1"></label><label>Offset X<input id="ulcOffsetX" type="number" min="-50" max="50" step="0.1"></label><label>Offset Y<input id="ulcOffsetY" type="number" min="-50" max="50" step="0.1"></label><label>Escala X<input id="ulcScaleX" type="number" min="0.8" max="1.2" step="0.001"></label><label>Escala Y<input id="ulcScaleY" type="number" min="0.8" max="1.2" step="0.001"></label></div><button type="button" class="btn" id="ulcSaveProfile">Guardar perfil provisional</button><button type="button" class="btn" id="ulcCalibrationSheet">Hoja de calibracion</button></details>
+          <div class="ulcFields two"><label>Orientación del papel<select id="ulcOrientation"><option value="portrait">Vertical</option><option value="landscape">Horizontal</option></select></label><label>DPI<input id="ulcDpi" type="number" min="72" max="1200" step="1"></label></div>
+          <label>Giro del contenido<select id="ulcContentRotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+          <details class="ulcMeasurement"><summary>Medicion y calibracion</summary><p>Perfil provisional por negocio y dispositivo. Mide antes de certificar.</p><label>Perfil de impresora<select id="ulcProfiles"><option value="">Perfil nuevo</option></select></label><label>Nombre del perfil<input id="ulcProfileName" maxlength="80" placeholder="Impresora / papel"></label><div class="ulcFields two"><label>Ancho total<input id="ulcMediaWidth" type="number" min="0" max="1000" step="0.1"></label><label>Pitch mm<input id="ulcPitch" type="number" min="0" max="500" step="0.1"></label><label>Margen izq. mm<input id="ulcMarginLeft" type="number" min="0" max="200" step="0.1"></label><label>Margen der. mm<input id="ulcMarginRight" type="number" min="0" max="200" step="0.1"></label><label>Offset X<input id="ulcOffsetX" type="number" min="-50" max="50" step="0.1"></label><label>Offset Y<input id="ulcOffsetY" type="number" min="-50" max="50" step="0.1"></label><label>Escala X<input id="ulcScaleX" type="number" min="0.8" max="1.2" step="0.001"></label><label>Escala Y<input id="ulcScaleY" type="number" min="0.8" max="1.2" step="0.001"></label></div><button type="button" class="btn" id="ulcSaveProfile">Guardar perfil provisional</button><button type="button" class="btn" id="ulcCalibrationSheet">Hoja de calibracion</button></details>
           <h3>Agregar</h3><div class="ulcObjectButtons"><button type="button" data-ulc-add="qr">QR</button><button type="button" data-ulc-add="barcode">Codigo</button><button type="button" data-ulc-add="name">Nombre</button><button type="button" data-ulc-add="price">Precio</button><button type="button" data-ulc-add="sku">SKU</button><button type="button" data-ulc-add="text">Texto</button><button type="button" id="ulcAddImage">Imagen</button><input id="ulcImageInput" type="file" accept="image/*" hidden></div>
           <label>Formato de precio<select id="ulcPriceFormat"><option value="full">Efectivo $X · Tarjeta $Y</option><option value="abbr">Ef. $X · Tj. $Y (abreviado)</option><option value="noLabel">$X · $Y (sin etiqueta)</option><option value="cash">Solo efectivo</option></select></label>
-          <h3>Plantillas</h3><div id="ulcTemplateList" class="ulcTemplateList" aria-label="Plantillas guardadas"></div><div class="ulcInline"><button type="button" class="btn" id="ulcSaveTemplate">Guardar plantilla</button></div>
+          <h3>Plantillas</h3><div id="ulcTemplateList" class="ulcTemplateList" aria-label="Plantillas guardadas"></div><div class="ulcInline"><button type="button" class="btn" id="ulcSaveTemplate">Guardar plantilla</button><button type="button" class="btn" id="ulcSaveTemplateAsNew">Guardar como nueva</button></div>
         </details>
         <section class="ulcCanvasRegion" aria-label="Lienzo de etiquetas">
-          <div class="ulcCanvasToolbar"><label>Zoom <input id="ulcZoom" type="range" min="0.5" max="2" step="0.1" value="1"></label><output id="ulcZoomValue">100%</output><label><input id="ulcGrid" type="checkbox" checked> Cuadricula</label><label><input id="ulcSnap" type="checkbox" checked> Ajustar</label><span id="ulcPhysicalSize"></span></div>
-          <div id="ulcViewport" class="ulcViewport" style="position:relative;"><button type="button" class="btn silver" id="ulcFitScreen" style="position:absolute;top:8px;right:8px;z-index:4;padding:4px 9px;font-size:11px;min-height:28px;">Ajustar a pantalla</button><div id="ulcStage" class="ulcStage" role="application" aria-label="Lienzo de etiqueta en milimetros"></div></div>
+          <div class="ulcCanvasToolbar"><label>Zoom <input id="ulcZoom" type="range" min="0.01" max="2" step="0.01" value="1"></label><output id="ulcZoomValue">100%</output><label><input id="ulcGrid" type="checkbox" checked> Cuadricula</label><label><input id="ulcSnap" type="checkbox" checked> Ajustar</label><span id="ulcPhysicalSize"></span><button type="button" class="btn silver" id="ulcFitScreen">Ajustar a pantalla</button></div>
+          <div id="ulcViewport" class="ulcViewport" style="position:relative;"><div id="ulcStage" class="ulcStage" tabindex="0" role="application" aria-label="Lienzo de etiqueta en milimetros"></div></div>
+          <details class="ulcSheet"><summary>Vista del lote</summary><p id="ulcSheetSummary" role="status"></p><div id="ulcSheetPages"></div></details>
         </section>
         <details class="ulcPanel ulcRight" aria-label="Propiedades del objeto" open>
           <summary>Propiedades</summary>
@@ -50,15 +52,18 @@
     const engine = Canvas();
     if (!engine) throw new Error('El motor del lienzo no esta disponible.');
     const initialBase = api.initialDocument || api.initialTemplate?.universalDocument || api.initialTemplate || { paper: PRESETS.roll, quantity: 1 };
-    const initial = api.initialProfile?.universalPaper ? { ...initialBase, paper: { ...(initialBase.paper || {}), ...api.initialProfile.universalPaper } } : initialBase;
+    const initial = !api.initialDocument && api.initialProfile?.universalPaper
+      ? { ...initialBase, paper: { ...(initialBase.paper || {}), ...api.initialProfile.universalPaper } } : initialBase;
     let history = engine.createHistory(engine.normalizeDocument(initial));
     let selectedIds = new Set(history.present.objects.slice(0, 1).map((object) => object.id));
     let clipboard = null;
     let zoom = 1;
+    let profileNameEdited = false;
+    let savingTemplate = false;
     let gesture = null;
     let renderToken = 0;
     let activeTemplateId = String(api.initialTemplate?.id || '');
-    let priceFormat = api.initialTemplate?.priceFormat || initialBase.priceFormat || 'full';
+    let priceFormat = initialBase.priceFormat || api.initialTemplate?.priceFormat || 'full';
     let activeProfileId = String(api.initialProfile?.id || '');
     // Print dialog state machine: IDLE → PREPARING → OPEN → WAITING → FINISHED
     // Prevents multiple concurrent print/PDF invocations and dialog loops after cancel.
@@ -92,7 +97,10 @@
     const selected = () => current().objects.filter((object) => selectedIds.has(object.id));
     const primary = () => selected()[0] || null;
     const pxPerMm = () => 3.779527559 * zoom;
-    const snap = (value) => current().snap ? Math.round(value / current().gridMm) * current().gridMm : value;
+    const snap = (value) => {
+      const step = current().gridMm;
+      return current().snap && step > 0 ? Math.round(value / step) * step : value;
+    };
 
     function commit(next) { history = engine.commit(history, next); render(); }
     function transient(next) { history = { ...history, present: engine.normalizeDocument(next) }; render(); }
@@ -107,6 +115,25 @@
     function ruler(length, horizontal) {
       const max = Math.ceil(length / 10) * 10;
       return Array.from({ length: max / 10 + 1 }, (_, index) => `<span style="${horizontal ? `left:${index * 10 * pxPerMm()}px` : `top:${index * 10 * pxPerMm()}px`}">${index * 10}</span>`).join('');
+    }
+    function renderSheetPlan() {
+      if (!$('.ulcSheet').open) return;
+      const document = current(), product = api.product || {};
+      const plan = engine.buildPrintPlan([{ product, copies:document.quantity }], document, { startSlot:document.startSlot });
+      const media = root.CLICK360_SMART_PRINT?.resolvePhysicalMedia(engine.toPrintPaper(document));
+      const summary = $('#ulcSheetSummary');
+      const pages = $('#ulcSheetPages');
+      if (!plan.valid || !media) {
+        summary.textContent = plan.errors?.[0] || 'No se pudo calcular el pliego.';
+        pages.replaceChildren();
+        return;
+      }
+      summary.textContent = `${plan.count} etiquetas · ${plan.pages.length} páginas de ${media.widthMm} × ${media.heightMm} mm`;
+      pages.innerHTML = plan.pages.map((page, index) =>
+        `<section aria-label="Página ${index + 1}" class="ulcSheetPage" style="aspect-ratio:${media.widthMm}/${media.heightMm}">${page.cells.map(cell =>
+          `<span title="Casilla ${cell.slot}: ${cell.status === 'filled' ? 'etiqueta' : cell.status === 'used' ? 'reservada' : 'libre'}"
+            data-status="${cell.status}" style="left:${cell.xMm / media.widthMm * 100}%;top:${cell.yMm / media.heightMm * 100}%;width:${document.paper.widthMm / media.widthMm * 100}%;height:${document.paper.heightMm / media.heightMm * 100}%">${cell.status === 'filled' ? cell.slot : cell.status === 'used' ? '×' : ''}</span>`
+        ).join('')}</section>`).join('');
     }
     async function paintPreview(document, token) {
       const canvas = $('#ulcRenderCanvas');
@@ -133,13 +160,16 @@
       $('#ulcPreset').value = Object.entries(PRESETS).find(([, preset]) => preset.id === paper.id)?.[0] || 'custom';
       $('#ulcWidth').value = paper.widthMm; $('#ulcHeight').value = paper.heightMm; $('#ulcColumns').value = paper.columns; $('#ulcRows').value = paper.rows;
       $('#ulcGapX').value = paper.gapXmm; $('#ulcGapY').value = paper.gapYmm; $('#ulcOrientation').value = paper.orientation; $('#ulcDpi').value = paper.dpi;
+      $('#ulcContentRotation').value = paper.contentRotation;
       $('#ulcMediaWidth').value = paper.mediaWidthMm || ''; $('#ulcPitch').value = paper.pitchMm || ''; $('#ulcOffsetX').value = paper.xOffsetMm || 0; $('#ulcOffsetY').value = paper.yOffsetMm || 0;
+      $('#ulcMarginLeft').value = paper.marginLeftMm; $('#ulcMarginRight').value = paper.marginRightMm;
       $('#ulcScaleX').value = paper.scaleX || 1; $('#ulcScaleY').value = paper.scaleY || 1; $('#ulcZoom').value = zoom; $('#ulcZoomValue').textContent = `${Math.round(zoom * 100)}%`;
       $('#ulcGrid').checked = document.gridMm > 0; $('#ulcSnap').checked = document.snap; $('#ulcQuantity').value = document.quantity; $('#ulcStartSlot').value = document.startSlot;
       $('#ulcPhysicalSize').textContent = `${paper.widthMm} x ${paper.heightMm} mm · ${paper.columns} col.`;
       stage.style.width = `${paper.widthMm * scale}px`; stage.style.height = `${paper.heightMm * scale}px`;
       stage.style.setProperty('--ulc-grid-size', `${document.gridMm * scale}px`);
       stage.classList.toggle('gridOff', document.gridMm <= 0);
+      const transform = engine.contentTransform(paper);
       const objects = document.objects.filter((object) => object.visible).map((object) => {
         const selectedClass = selectedIds.has(object.id) ? ' selected' : '';
         const lockedClass = object.locked ? ' locked' : '';
@@ -147,14 +177,18 @@
           xMm:object.xMm * paper.scaleX, yMm:object.yMm * paper.scaleY,
           widthMm:object.widthMm * paper.scaleX, heightMm:object.heightMm * paper.scaleY
         };
-        return `<div class="ulcObject${selectedClass}${lockedClass}" data-ulc-object="${escape(object.id)}" style="left:${box.xMm * scale}px;top:${box.yMm * scale}px;width:${box.widthMm * scale}px;height:${box.heightMm * scale}px;z-index:${100 + object.z};transform:rotate(${object.rotation}deg)"><span>${escape(OBJECT_LABELS[object.type] || object.type)}</span>${selectedIds.has(object.id) && !object.locked ? '<i class="ulcResizeHandle" data-ulc-handle="resize"></i><i class="ulcRotateHandle" data-ulc-handle="rotate"></i>' : ''}</div>`;
+        const angle = object.rotation * Math.PI / 180;
+        const ratio = object.type === 'qr' ? 1 : paper.scaleY / paper.scaleX;
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        const matrix = `matrix(${cos},${sin * ratio},${-sin / ratio},${cos},0,0)`;
+        return `<div class="ulcObject${selectedClass}${lockedClass}" data-ulc-object="${escape(object.id)}" style="left:${box.xMm * scale}px;top:${box.yMm * scale}px;width:${box.widthMm * scale}px;height:${box.heightMm * scale}px;z-index:${100 + object.z};transform:${matrix}"><span>${escape(OBJECT_LABELS[object.type] || object.type)}</span>${selectedIds.has(object.id) && !object.locked ? '<i class="ulcResizeHandle" data-ulc-handle="resize"></i><i class="ulcRotateHandle" data-ulc-handle="rotate"></i>' : ''}</div>`;
       }).join('');
-      stage.innerHTML = `<div class="ulcRuler ulcRulerTop">${ruler(paper.widthMm, true)}</div><div class="ulcRuler ulcRulerLeft">${ruler(paper.heightMm, false)}</div><div class="ulcPaperSurface"><canvas id="ulcRenderCanvas" aria-label="Vista previa fisica de etiqueta"></canvas>${objects}</div>`;
+      stage.innerHTML = `<div class="ulcRuler ulcRulerTop">${ruler(paper.widthMm, true)}</div><div class="ulcRuler ulcRulerLeft">${ruler(paper.heightMm, false)}</div><div class="ulcPaperSurface"><canvas id="ulcRenderCanvas" aria-label="Vista previa fisica de etiqueta"></canvas><div class="ulcArtwork" style="transform:rotate(${transform.rotation}deg) scale(${transform.scale})">${objects}</div></div>`;
       const properties = $('#ulcProperties');
       $('#ulcEmptySelection').hidden = !!active; properties.hidden = !active;
       if (active) {
         $('#ulcObjectSelect').innerHTML = document.objects.map((object) => `<option value="${escape(object.id)}" ${object.id === active.id ? 'selected' : ''}>${escape(OBJECT_LABELS[object.type])} ${escape(object.id.slice(-5))}</option>`).join('');
-        $('#ulcX').value = active.xMm.toFixed(1); $('#ulcY').value = active.yMm.toFixed(1); $('#ulcObjectWidth').value = active.widthMm.toFixed(1); $('#ulcObjectHeight').value = active.heightMm.toFixed(1);
+        $('#ulcX').value = active.xMm; $('#ulcY').value = active.yMm; $('#ulcObjectWidth').value = active.widthMm; $('#ulcObjectHeight').value = active.heightMm;
         $('#ulcRotation').value = active.rotation; $('#ulcRotationValue').textContent = `${active.rotation}°`; $('#ulcText').value = active.text || '';
         $('#ulcTextField').hidden = !['text'].includes(active.type); $('#ulcLock').textContent = active.locked ? 'Desbloquear' : 'Bloquear';
       }
@@ -163,16 +197,18 @@
       profileSelect.value = activeProfileId;
       $('#ulcPriceFormat').value = priceFormat;
       const activeProfile = (api.getProfiles?.() || []).find((profile) => profile.id === activeProfileId);
-      $('#ulcProfileName').value = activeProfile?.name || `Perfil ${paper.widthMm}x${paper.heightMm} mm`;
+      if (!profileNameEdited) $('#ulcProfileName').value = activeProfile?.name || `Perfil ${paper.widthMm}x${paper.heightMm} mm`;
       const token = ++renderToken;
       // Agent 2: use a normalized snapshot to guarantee preview === PDF === print
       const previewSnapshot = engine.normalizeDocument(document);
       paintPreview(previewSnapshot, token).catch((error) => api.toast?.(`No se pudo renderizar la etiqueta: ${error.message}`, 'err'));
+      renderSheetPlan();
     }
     // --- Agent 3: print state machine executePrint helper ---
     // Validates, guards against concurrent invocations, resets on afterprint.
     async function executePrint(docSnapshot, mode) {
-      if (_ulcPrintState === 'preparing' || _ulcPrintState === 'open') {
+      if (_ulcPrintState === 'preparing' || _ulcPrintState === 'open'
+        || root.document.documentElement.dataset.click360Printing === 'true') {
         api.toast?.('Ya hay una impresión activa. Cancela el diálogo o espera.', 'warn');
         return;
       }
@@ -180,6 +216,8 @@
       const paper = docSnapshot.paper;
       const objects = docSnapshot.objects || [];
       if (!objects.length) { api.toast?.('El documento está vacío. Agrega al menos un elemento.', 'err'); return; }
+      const validation = root.CLICK360_SMART_PRINT?.validatePaperProfile(engine.toPrintPaper(docSnapshot));
+      if (validation?.valid === false) { api.toast?.(validation.errors[0], 'err'); return; }
       const warnings = [];
       const outsideObjects = objects.filter((o) => o.xMm + o.widthMm > paper.widthMm || o.yMm + o.heightMm > paper.heightMm);
       if (outsideObjects.length) warnings.push(`Advertencia: ${outsideObjects.length} elemento(s) fuera de la zona segura.`);
@@ -188,33 +226,43 @@
       try {
         _setUlcPrintState('open');
         await api.print?.(docSnapshot, mode);
+      } catch (error) {
+        api.toast?.(error.message || 'No se pudo preparar la impresión.', 'err');
       } finally {
         _setUlcPrintState('idle');
       }
     }
-    // Reset print state when browser dialog closes (cancel OR print)
-    root.addEventListener('afterprint', () => { if (_ulcPrintState !== 'idle') _setUlcPrintState('idle'); });
     function stagePoint(event) {
       const rect = $('#ulcStage').getBoundingClientRect();
-      const paper = current().paper;
-      return {
-        xMm: Math.max(0, (event.clientX - rect.left) / (pxPerMm() * (paper.scaleX || 1))),
-        yMm: Math.max(0, (event.clientY - rect.top) / (pxPerMm() * (paper.scaleY || 1)))
-      };
+      return engine.fromOutputPoint(current().paper,
+        (event.clientX - rect.left) / pxPerMm(), (event.clientY - rect.top) / pxPerMm());
     }
-    function updateFromProperties() {
+    function updateFromProperties(input) {
       const object = primary();
       if (!object || object.locked) return;
-      updatePrimary({ xMm: n(inputValue(modalRoot, 'ulcX'), object.xMm), yMm: n(inputValue(modalRoot, 'ulcY'), object.yMm), widthMm: n(inputValue(modalRoot, 'ulcObjectWidth'), object.widthMm), heightMm: n(inputValue(modalRoot, 'ulcObjectHeight'), object.heightMm), rotation: n(inputValue(modalRoot, 'ulcRotation'), object.rotation), text: inputValue(modalRoot, 'ulcText', object.text) });
+      const property = { ulcX:'xMm', ulcY:'yMm', ulcObjectWidth:'widthMm', ulcObjectHeight:'heightMm', ulcRotation:'rotation', ulcText:'text' }[input.id];
+      const value = property === 'text' ? input.value : n(input.value, object[property]);
+      if (object.type === 'qr' && ['widthMm','heightMm'].includes(property)) updatePrimary({ widthMm:value, heightMm:value });
+      else updatePrimary({ [property]:value });
     }
     function applyPaperInputs() {
       const paper = current().paper;
       const orientation = inputValue(modalRoot, 'ulcOrientation', 'portrait');
-      const orientationChanged = orientation !== paper.orientation;
-      updatePaper({ widthMm: orientationChanged ? paper.heightMm : n(inputValue(modalRoot, 'ulcWidth'), 60), heightMm: orientationChanged ? paper.widthMm : n(inputValue(modalRoot, 'ulcHeight'), 40), columns: n(inputValue(modalRoot, 'ulcColumns'), 1), rows: n(inputValue(modalRoot, 'ulcRows'), 1), gapXmm: n(inputValue(modalRoot, 'ulcGapX'), 0), gapYmm: n(inputValue(modalRoot, 'ulcGapY'), 0), orientation, dpi: n(inputValue(modalRoot, 'ulcDpi'), 203), mediaWidthMm: orientationChanged ? paper.mediaHeightMm : n(inputValue(modalRoot, 'ulcMediaWidth'), 0), mediaHeightMm: orientationChanged ? paper.mediaWidthMm : paper.mediaHeightMm, pitchMm: n(inputValue(modalRoot, 'ulcPitch'), 0), xOffsetMm: n(inputValue(modalRoot, 'ulcOffsetX'), 0), yOffsetMm: n(inputValue(modalRoot, 'ulcOffsetY'), 0), scaleX: n(inputValue(modalRoot, 'ulcScaleX'), 1), scaleY: n(inputValue(modalRoot, 'ulcScaleY'), 1) });
+      updatePaper({
+        widthMm:n(inputValue(modalRoot, 'ulcWidth'), paper.widthMm), heightMm:n(inputValue(modalRoot, 'ulcHeight'), paper.heightMm),
+        columns:n(inputValue(modalRoot, 'ulcColumns'), 1), rows:n(inputValue(modalRoot, 'ulcRows'), 1),
+        gapXmm:n(inputValue(modalRoot, 'ulcGapX')), gapYmm:n(inputValue(modalRoot, 'ulcGapY')),
+        orientation, contentRotation:n(inputValue(modalRoot, 'ulcContentRotation'), paper.contentRotation),
+        dpi:n(inputValue(modalRoot, 'ulcDpi'), 203), mediaWidthMm:n(inputValue(modalRoot, 'ulcMediaWidth')),
+        pitchMm:n(inputValue(modalRoot, 'ulcPitch')),
+        marginLeftMm:n(inputValue(modalRoot, 'ulcMarginLeft'), paper.marginLeftMm),
+        marginRightMm:n(inputValue(modalRoot, 'ulcMarginRight'), paper.marginRightMm), xOffsetMm:n(inputValue(modalRoot, 'ulcOffsetX')),
+        yOffsetMm:n(inputValue(modalRoot, 'ulcOffsetY')), scaleX:n(inputValue(modalRoot, 'ulcScaleX'), 1),
+        scaleY:n(inputValue(modalRoot, 'ulcScaleY'), 1)
+      });
     }
 
-    modalRoot.addEventListener('click', async (event) => {
+    modal.addEventListener('click', async (event) => {
       const add = event.target.closest('[data-ulc-add]');
       const align = event.target.closest('[data-ulc-align]');
       if (add) { const next = engine.addObject(current(), add.dataset.ulcAdd); commit(next); setSelection([next.objects.at(-1).id]); return; }
@@ -230,18 +278,48 @@
       if (event.target.closest('#ulcPaste') && clipboard) { const next = engine.addObject(current(), clipboard.type, { ...clipboard, id: undefined, xMm: clipboard.xMm + 2, yMm: clipboard.yMm + 2 }); commit(next); setSelection([next.objects.at(-1).id]); return; }
       if (event.target.closest('#ulcFront') && primary()) { commit(engine.arrangeObject(current(), primary().id, 'front')); return; }
       if (event.target.closest('#ulcBack') && primary()) { commit(engine.arrangeObject(current(), primary().id, 'back')); return; }
-      if (event.target.closest('#ulcSaveTemplate')) { const existing = (api.getTemplates?.() || []).find((template) => template.id === activeTemplateId); const name = root.prompt('Nombre de la plantilla:', existing?.name || 'Etiqueta universal'); if (name?.trim()) { const saved = await api.saveTemplate?.(name.trim(), { ...engine.normalizeDocument(current()), priceFormat }, activeTemplateId, activeProfileId); activeTemplateId = String(saved?.id || activeTemplateId); } render(); return; }
+      const saveButton = event.target.closest('#ulcSaveTemplate, #ulcSaveTemplateAsNew');
+      if (saveButton) {
+        if (savingTemplate) return;
+        const existing = (api.getTemplates?.() || []).find((template) => template.id === activeTemplateId);
+        const forceNew = saveButton.id === 'ulcSaveTemplateAsNew';
+        const name = root.prompt('Nombre de la plantilla:', forceNew || !existing ? 'Etiqueta universal' : existing.name)?.trim();
+        if (!name) return;
+        savingTemplate = true;
+        saveButton.disabled = true;
+        try {
+          const targetId = !forceNew && existing?.name === name ? activeTemplateId : '';
+          const saved = await api.saveTemplate?.(name, { ...current(), priceFormat }, targetId, activeProfileId);
+          if (saved?.id && modal.isConnected) { activeTemplateId = saved.id; render(); }
+        } catch (error) {
+          api.toast?.(error.message || 'No se pudo guardar la plantilla.', 'err');
+        } finally {
+          savingTemplate = false;
+          saveButton.disabled = false;
+        }
+        return;
+      }
       if (event.target.closest('#ulcSaveProfile')) {
-        const saved = await api.saveProfile?.(current(), activeProfileId, inputValue(modalRoot, 'ulcProfileName'));
-        if (!saved) return;
-        activeProfileId = String(saved.id || activeProfileId);
-        api.toast?.('Perfil provisional guardado en este negocio y dispositivo.', 'ok');
-        render();
+        const validation = root.CLICK360_SMART_PRINT?.validatePaperProfile(engine.toPrintPaper(current()));
+        if (validation?.valid === false) { api.toast?.(validation.errors[0], 'err'); return; }
+        const button = event.target.closest('#ulcSaveProfile');
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+          const saved = await api.saveProfile?.(current(), activeProfileId, inputValue(modalRoot, 'ulcProfileName'));
+          if (!saved || !modal.isConnected) return;
+          activeProfileId = String(saved.id || activeProfileId);
+          profileNameEdited = false;
+          api.toast?.('Perfil provisional guardado en este negocio y dispositivo.', 'ok');
+          render();
+        } catch (error) {
+          api.toast?.(error.message || 'No se pudo guardar el perfil.', 'err');
+        } finally { button.disabled = false; }
         return;
       }
       if (event.target.closest('#ulcCalibrationSheet')) { await api.printCalibration?.(current()); return; }
       if (event.target.closest('#ulcSimpleMode')) { api.toast?.('Ya estás en Modo simple · Lienzo.', 'info'); return; }
-      if (event.target.closest('#ulcAdvanced')) { api.closeModal?.(); api.openAdvanced?.(); return; }
+      if (event.target.closest('#ulcAdvanced')) { api.closeModal?.(); api.openAdvanced?.({ ...current(), priceFormat }, activeTemplateId, activeProfileId); return; }
       // --- Template card quick actions ---
       const tplPrint = event.target.closest('[data-ulc-tpl-print]');
       const tplEdit = event.target.closest('[data-ulc-tpl-edit]');
@@ -262,6 +340,7 @@
           const snapshot = api.templateDocument?.(template) || template.universalDocument || template;
           activeTemplateId = tplId;
           activeProfileId = snapshot.profileId || template.universalProfileId || '';
+          profileNameEdited = false;
           priceFormat = template.priceFormat || 'full';
           history = engine.createHistory(engine.normalizeDocument(snapshot));
           selectedIds = new Set(history.present.objects.slice(0, 1).map((object) => object.id));
@@ -290,14 +369,27 @@
         return;
       }
     });
-    modalRoot.addEventListener('change', async (event) => {
+    modal.addEventListener('change', async (event) => {
       if (event.target.id === 'ulcPriceFormat') { priceFormat = event.target.value; render(); return; }
-      if (event.target.id === 'ulcPreset') { updatePaper(PRESETS[event.target.value] || PRESETS.custom); return; }
+      if (event.target.id === 'ulcPreset') {
+        const preset = PRESETS[event.target.value] || PRESETS.custom;
+        commit({ ...current(), paper:{ ...preset, contentRotation:current().paper.contentRotation } });
+        return;
+      }
       if (event.target.id === 'ulcProfiles') {
-        activeProfileId = event.target.value || '';
+        const nextProfileId = event.target.value || '';
+        const profile = (api.getProfiles?.() || []).find((item) => item.id === nextProfileId);
+        const paper = current().paper;
+        if (profile?.universalPaper && (profile.universalPaper.widthMm !== paper.widthMm || profile.universalPaper.heightMm !== paper.heightMm)) {
+          api.toast?.('El perfil tiene otro tamaño de adhesivo. Cambia primero las medidas del diseño.', 'err');
+          event.target.value = activeProfileId;
+          return;
+        }
+        activeProfileId = nextProfileId;
+        profileNameEdited = false;
         api.selectProfile?.(activeProfileId);
-        const profile = (api.getProfiles?.() || []).find((item) => item.id === activeProfileId);
-        if (profile?.universalPaper) commit({ ...current(), paper: { ...current().paper, ...profile.universalPaper } });
+        if (profile?.universalPaper) commit({ ...current(), paper: { ...current().paper, ...profile.universalPaper, contentRotation:current().paper.contentRotation } });
+        else render();
         return;
       }
       if (event.target.id === 'ulcImageInput') {
@@ -319,14 +411,16 @@
         input.value = '';
         return;
       }
-      if (['ulcWidth','ulcHeight','ulcColumns','ulcRows','ulcGapX','ulcGapY','ulcOrientation','ulcDpi','ulcMediaWidth','ulcPitch','ulcOffsetX','ulcOffsetY','ulcScaleX','ulcScaleY'].includes(event.target.id)) { applyPaperInputs(); return; }
-      if (['ulcX','ulcY','ulcObjectWidth','ulcObjectHeight','ulcRotation','ulcText'].includes(event.target.id)) { updateFromProperties(); return; }
+      if (['ulcWidth','ulcHeight','ulcColumns','ulcRows','ulcGapX','ulcGapY','ulcOrientation','ulcContentRotation','ulcDpi','ulcMediaWidth','ulcPitch','ulcMarginLeft','ulcMarginRight','ulcOffsetX','ulcOffsetY','ulcScaleX','ulcScaleY'].includes(event.target.id)) { applyPaperInputs(); return; }
+      if (['ulcX','ulcY','ulcObjectWidth','ulcObjectHeight','ulcRotation','ulcText'].includes(event.target.id)) { updateFromProperties(event.target); return; }
       if (event.target.id === 'ulcObjectSelect') { setSelection([event.target.value]); return; }
       if (event.target.id === 'ulcQuantity') { commit({ ...current(), quantity: Math.max(1, Math.trunc(n(event.target.value, 1)) )}); return; }
       if (event.target.id === 'ulcStartSlot') { commit({ ...current(), startSlot: Math.max(1, Math.trunc(n(event.target.value, 1))) }); return; }
       if (event.target.id === 'ulcGrid') { commit({ ...current(), gridMm: event.target.checked ? 2 : 0 }); return; }
       if (event.target.id === 'ulcSnap') { commit({ ...current(), snap: event.target.checked }); return; }
     });
+    $('#ulcProfileName').addEventListener('input', () => { profileNameEdited = true; });
+    $('.ulcSheet').addEventListener('toggle', renderSheetPlan);
     $('#ulcZoom').addEventListener('input', (event) => { zoom = n(event.target.value, 1); render(); });
     // r37.2 (mission item #19, mobile "Ajustar a pantalla" is a required
     // control, not optional): compute the zoom that makes the CURRENT
@@ -348,18 +442,30 @@
       const rulerReserveX = (rulerLeft?.offsetWidth || 28) + 4;
       const rulerReserveY = (rulerTop?.offsetHeight || 20) + 4;
       const safetyFactor = 0.96;
-      const availableWidth = Math.max(40, (viewport.clientWidth - paddingX - rulerReserveX) * safetyFactor);
-      const availableHeight = Math.max(40, (viewport.clientHeight - paddingY - rulerReserveY) * safetyFactor);
+      const availableWidth = Math.max(1, (viewport.clientWidth - paddingX - rulerReserveX) * safetyFactor);
+      const availableHeight = Math.max(1, (viewport.clientHeight - paddingY - rulerReserveY) * safetyFactor);
       const mmToPxAt1x = 3.779527559;
       const fitZoom = Math.min(availableWidth / (paper.widthMm * mmToPxAt1x), availableHeight / (paper.heightMm * mmToPxAt1x));
-      zoom = Math.max(0.5, Math.min(2, Number(fitZoom.toFixed(2)) || 1));
+      zoom = Math.max(0.01, Math.min(2, Math.floor(fitZoom * 100) / 100));
+      viewport.scrollTo(0, 0);
       $('#ulcZoom').value = zoom;
       render();
     };
     $('#ulcAddImage').onclick = () => $('#ulcImageInput').click();
+    $('#ulcStage').addEventListener('keydown', (event) => {
+      const delta = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] }[event.key];
+      const object = primary();
+      if (!delta || !object || object.locked) return;
+      const paper = current().paper;
+      const a = engine.fromOutputPoint(paper, 0, 0);
+      const b = engine.fromOutputPoint(paper, ...delta);
+      const step = event.shiftKey ? 5 : 1;
+      updatePrimary({ xMm:object.xMm + step * (b.xMm - a.xMm), yMm:object.yMm + step * (b.yMm - a.yMm) });
+      event.preventDefault();
+    });
     $('#ulcStage').addEventListener('pointerdown', (event) => {
       const objectElement = event.target.closest('[data-ulc-object]');
-      if (!objectElement) return;
+      if (!objectElement || gesture || event.button !== 0) return;
       const id = objectElement.dataset.ulcObject;
       const object = objectById(id);
       if (!object) return;
@@ -368,20 +474,33 @@
       if (object.locked) return;
       const handle = event.target.closest('[data-ulc-handle]')?.dataset.ulcHandle || 'move';
       const point = stagePoint(event);
-      gesture = { id, mode: handle, start: point, startDocument: clone(current()), startObject: clone(object) };
+      gesture = { id, pointerId:event.pointerId, mode:handle, start:point, startDocument: clone(current()), startObject: clone(object) };
       try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch {}
       event.preventDefault();
     });
     $('#ulcStage').addEventListener('pointermove', (event) => {
-      if (!gesture) return;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
       const point = stagePoint(event); const document = clone(gesture.startDocument); const object = document.objects.find((entry) => entry.id === gesture.id); if (!object) return;
       if (gesture.mode === 'rotate') { const cx = gesture.startObject.xMm + gesture.startObject.widthMm / 2; const cy = gesture.startObject.yMm + gesture.startObject.heightMm / 2; object.rotation = Math.round(Math.atan2(point.yMm - cy, point.xMm - cx) * 180 / Math.PI + 90); }
-      else if (gesture.mode === 'resize') { object.widthMm = Math.max(2, snap(point.xMm - gesture.startObject.xMm)); object.heightMm = Math.max(2, snap(point.yMm - gesture.startObject.yMm)); }
+      else if (gesture.mode === 'resize') {
+        const angle = gesture.startObject.rotation * Math.PI / 180;
+        const dx = point.xMm - gesture.start.xMm, dy = point.yMm - gesture.start.yMm;
+        object.widthMm = Math.max(2, snap(gesture.startObject.widthMm + Math.cos(angle) * dx + Math.sin(angle) * dy));
+        object.heightMm = Math.max(2, snap(gesture.startObject.heightMm - Math.sin(angle) * dx + Math.cos(angle) * dy));
+      }
       else { object.xMm = Math.max(0, snap(gesture.startObject.xMm + point.xMm - gesture.start.xMm)); object.yMm = Math.max(0, snap(gesture.startObject.yMm + point.yMm - gesture.start.yMm)); }
       transient(document); event.preventDefault();
     });
-    const finishGesture = () => { if (!gesture) return; const final = clone(current()); history = { past: [...history.past, gesture.startDocument].slice(-80), present: engine.normalizeDocument(final), future: [] }; gesture = null; render(); };
-    $('#ulcStage').addEventListener('pointerup', finishGesture); $('#ulcStage').addEventListener('pointercancel', finishGesture);
+    const finishGesture = (event) => {
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const initial = gesture.startDocument;
+      const final = event.type === 'pointercancel' ? initial : current();
+      gesture = null;
+      history = engine.commit({ ...history, present:initial }, final);
+      render();
+    };
+    $('#ulcStage').addEventListener('pointerup', finishGesture);
+    $('#ulcStage').addEventListener('pointercancel', finishGesture);
     render();
   }
 

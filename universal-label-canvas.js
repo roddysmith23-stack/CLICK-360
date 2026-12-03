@@ -242,7 +242,7 @@
       objects: sourceObjects.map((object, index) => normalizeObject(object, index, paper, legacyBase)).sort((a, b) => a.z - b.z),
       quantity: Math.max(1, Math.trunc(clamp(input.quantity || input.copies, 1, 500, 1))),
       startSlot: Math.max(1, Math.trunc(clamp(input.startSlot, 1, Math.max(1, paper.columns * paper.rows), 1))),
-      gridMm: clamp(input.gridMm, 0.5, 20, 2),
+      gridMm: input.gridMm === 0 ? 0 : clamp(input.gridMm, 0.5, 20, 2),
       snap: input.snap !== false
     };
   }
@@ -265,7 +265,7 @@
   function updateObject(document, id, patch = {}) {
     const next = clone(document);
     const target = next.objects.find((entry) => entry.id === id);
-    if (!target || target.locked) return next;
+    if (!target || (target.locked && !(Object.keys(patch).length === 1 && patch.locked === false))) return next;
     Object.assign(target, patch);
     return normalizeDocument(next);
   }
@@ -394,6 +394,21 @@
     const y = clamp((object.yMm + object.heightMm / 2) * scaleY, radius, paper.heightMm - radius, radius);
     return { ...object, xMm:x - side / 2, yMm:y - side / 2, widthMm:side, heightMm:side };
   }
+
+  function contentTransform(paper) {
+    const rotation = paper.contentRotation || 0;
+    const scale = rotation % 180
+      ? Math.min(paper.widthMm / paper.heightMm, paper.heightMm / paper.widthMm) : 1;
+    return { rotation, scale };
+  }
+
+  function fromOutputPoint(paper, xMm, yMm) {
+    const { rotation, scale } = contentTransform(paper);
+    const cx = paper.widthMm / 2, cy = paper.heightMm / 2;
+    const x = (xMm - cx) / scale, y = (yMm - cy) / scale;
+    const [localX, localY] = ({ 90:[y,-x], 180:[-x,-y], 270:[-y,x] })[rotation] || [x,y];
+    return { xMm:(cx + localX) / paper.scaleX, yMm:(cy + localY) / paper.scaleY };
+  }
   function drawQr(ctx, value, x, y, width, height, qrStyle = {}) {
     if (typeof root.qrcode !== 'function') return false;
     try {
@@ -510,25 +525,10 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.save();
       ctx.translate(canvas.width / 2, canvas.height / 2);
-      ctx.rotate(paper.contentRotation * Math.PI / 180);
-      if (paper.contentRotation === 90 || paper.contentRotation === 270) {
-        // r37.2.1 (SHARY physical print -- orientation squash): the
-        // physical label box (canvas.width x canvas.height) never changes
-        // size -- "content rotation" rotates the ARTWORK inside the SAME
-        // die-cut sticker, it does not redefine the sticker's own
-        // dimensions. After a 90/270 rotation the content's natural
-        // footprint is (canvas.height x canvas.width) -- drawing that at
-        // the OLD (canvas.height x canvas.width) destination size inside a
-        // (canvas.width x canvas.height) box stretched every element
-        // non-uniformly (a round QR came out oval). Scale uniformly to
-        // fit within the real box instead, so nothing distorts.
-        const fitScale = Math.min(canvas.width / canvas.height, canvas.height / canvas.width);
-        const drawWidth = canvas.width * fitScale;
-        const drawHeight = canvas.height * fitScale;
-        ctx.drawImage(rotated, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
-      } else {
-        ctx.drawImage(rotated, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height);
-      }
+      const { rotation, scale } = contentTransform(paper);
+      ctx.rotate(rotation * Math.PI / 180);
+      ctx.scale(scale, scale);
+      ctx.drawImage(rotated, -canvas.width / 2, -canvas.height / 2);
       ctx.restore();
     }
     return { widthPx: canvas.width, heightPx: canvas.height, widthMm: paper.widthMm, heightMm: paper.heightMm };
@@ -538,6 +538,6 @@
     VERSION, OBJECT_TYPES, MM_PER_INCH, normalizePaper, normalizeObject, normalizeDocument, normalizeLegacyLayout, defaultsForPaper,
     normalizeStyle, normalizeQrStyle, normalizeBarcodeStyle, validateQrDesign,
     createHistory, commit, undo, redo, updateObject, addObject, deleteObjects, duplicateObject, alignObjects, arrangeObject,
-    toPrintPaper, buildPrintPlan, planFingerprint, fitQrBox, renderLabelToCanvas
+    toPrintPaper, buildPrintPlan, planFingerprint, fitQrBox, contentTransform, fromOutputPoint, renderLabelToCanvas
   });
 })(typeof window !== 'undefined' ? window : globalThis);

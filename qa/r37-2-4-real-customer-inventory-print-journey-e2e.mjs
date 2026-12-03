@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import assertStrict from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -417,6 +418,134 @@ async function captureLabelEvidence(page, product, quantity, fileName) {
   return result;
 }
 
+async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
+  await page.removeAllListeners('dialog');
+  const templates = async () => (await readCloud(testEnv, uid)).payload.data.settings.labelTemplates;
+  const saved = async (name) => {
+    await page.waitForFunction(expected => window.click360GetTenantState()?.settings?.labelTemplates
+      ?.some(template => template.name === expected), name);
+    const result = (await templates()).find(template => template.name === name);
+    assert(result, `${name} must exist in the emulator after the UI save`);
+    return result;
+  };
+  const fill = async (selector, value) => {
+    const field = page.locator(selector);
+    await field.fill(String(value));
+    await field.press('Tab');
+  };
+  const save = async (selector, name) => {
+    page.once('dialog', dialog => dialog.accept(name));
+    await page.locator(selector).click();
+    await page.getByText(/Plantilla (del lienzo guardada|guardada correctamente)/).last().waitFor();
+    return saved(name);
+  };
+  const open = async () => {
+    await page.locator(`[data-label="${productId}"]`).click();
+    await page.locator('#quickLabelHomeEdit').click();
+  };
+  await page.setViewportSize({ width:1280, height:720 });
+  await open();
+  await page.locator('#ulcPreset').selectOption('roll2');
+  await fill('#ulcGapX', 4);
+  await fill('#ulcGapY', 4);
+  await page.locator('.ulcMeasurement summary').click();
+  await fill('#ulcMediaWidth', 92);
+  await fill('#ulcPitch', 64);
+  await page.locator('#ulcGrid').uncheck();
+  await page.locator('#ulcOrientation').selectOption('landscape');
+  await page.locator('#ulcOrientation').selectOption('portrait');
+  assertStrict.equal(await page.locator('#ulcMediaWidth').inputValue(), '92');
+  assertStrict.equal(await page.locator('#ulcPitch').inputValue(), '64');
+  assertStrict.equal(await page.locator('#ulcWidth').inputValue(), '40');
+  assertStrict.equal(await page.locator('#ulcHeight').inputValue(), '60');
+  assertStrict.equal(await page.locator('#ulcGrid').isChecked(), false);
+
+  await page.locator('[data-ulc-add="text"]').click();
+  await fill('#ulcText', 'Texto sintético A');
+  await fill('#ulcX', 6.25);
+  await fill('#ulcY', 39.75);
+  await page.locator('#ulcLock').click();
+  await page.locator('#ulcLock').click();
+  assertStrict.equal(await page.locator('#ulcLock').textContent(), 'Bloquear');
+  await page.locator('#ulcDuplicate').click();
+  await fill('#ulcText', 'Texto sintético B');
+  await page.locator('#ulcContentRotation').selectOption('90');
+  await page.locator('#ulcPriceFormat').selectOption('abbr');
+  const templateA = await save('#ulcSaveTemplateAsNew', 'P0 lienzo A');
+  const first = templateA.universalDocument;
+  assert(first.objects.some(object => object.text === 'Texto sintético A' && object.xMm === 6.25), 'Simple save must preserve fractional mm');
+  const selected = page.locator('.ulcObject.selected');
+  const bounds = await selected.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width / 2 + 9, bounds.y + bounds.height / 2 + 12, { steps:3 });
+  await page.mouse.up();
+  await page.locator('#ulcUndo').click();
+  await page.locator('#ulcAdvanced').click();
+  assertStrict.equal(await page.locator('#labelContentRotation').inputValue(), '90');
+  // A Save As without editing must neither flatten duplicate types nor move
+  // artwork through the legacy wizard’s pixel representation.
+  const templateB = await save('#saveTemplateAsNewBtn', 'P0 experto B');
+  assertStrict.deepEqual(templateB.universalDocument.objects, first.objects);
+  assertStrict.deepEqual(templateB.universalDocument.paper, first.paper);
+  assertStrict.equal(templateB.priceFormat, 'abbr');
+  assertStrict.deepEqual((await templates()).find(template => template.id === templateA.id), templateA);
+  await page.locator('[data-label-mode="simple"]').click();
+  await page.locator('#ulcContentRotation').selectOption('180');
+  await page.locator('#ulcContentRotation').selectOption('270');
+  await page.locator('#ulcContentRotation').selectOption('90');
+  await page.locator('.ulcQuickPrint summary').evaluate(element => { element.parentElement.open = true; });
+  await fill('#ulcQuantity', 4);
+  await fill('#ulcStartSlot', 1);
+  await page.locator('.ulcSheet summary').click();
+  await page.waitForFunction(() => document.querySelectorAll('#ulcSheetPages [data-status="filled"]').length === 4);
+  await page.locator('.ulcSheet summary').click();
+
+  await page.evaluate(() => {
+    window.qaPrintCaptures = [];
+    window.print = () => {
+      const pages = [...document.querySelectorAll('.labelPrintPage')];
+      window.qaPrintCaptures.push(pages.map(element => ({ width:element.style.width, height:element.style.height })));
+      window.dispatchEvent(new Event('afterprint'));
+    };
+  });
+  await page.locator('#ulcSystemPrint').click();
+  await page.waitForFunction(() => window.qaPrintCaptures.length === 1);
+  await page.locator('#ulcSystemPrint').click();
+  await page.waitForFunction(() => window.qaPrintCaptures.length === 2);
+  const proof = await page.evaluate(() => window.qaPrintCaptures);
+  assertStrict.deepEqual(proof, Array.from({length:2}, () => Array.from({length:2}, () => ({ width:'92mm', height:'64mm' }))));
+  const download = page.waitForEvent('download', { timeout:30000 });
+  await page.locator('#ulcPrint').click();
+  const file = await (await download).path();
+  const pdf = readFileSync(file).toString('latin1');
+  const media = [...pdf.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)];
+  assertStrict.equal(media.length, 2);
+  for (const [, width, height] of media) {
+    assert(Math.abs(Number(width) * 25.4 / 72 - 92) < 0.05
+      && Math.abs(Number(height) * 25.4 / 72 - 64) < 0.05, 'PDF must preserve the physical row');
+  }
+  await page.reload({ waitUntil:'domcontentloaded' });
+  await waitForWriteReady(page);
+  await page.evaluate(() => window.click360Route('inventory'));
+  await open();
+  await page.locator(`[data-ulc-tpl-edit="${templateB.id}"]`).click();
+  assertStrict.equal(await page.locator('#ulcContentRotation').inputValue(), '90');
+  for (const [width,height] of [[1366,768],[320,568],[390,844],[844,390],[820,1180]]) {
+    await page.setViewportSize({ width,height });
+    await page.locator('#ulcFitScreen').click();
+    const fitted = await page.evaluate(() => {
+      const area = document.querySelector('#ulcViewport').getBoundingClientRect();
+      const label = document.querySelector('#ulcStage').getBoundingClientRect();
+      return label.left >= area.left - 1 && label.top >= area.top - 1
+        && label.right <= area.right + 1 && label.bottom <= area.bottom + 1;
+    });
+    assert(fitted, `Fitting must show the complete label at ${width}×${height}`);
+  }
+  await page.screenshot({ path:path.join(outputDir, 'p0-editor-responsive.png') });
+  console.log('CLICK 360 P0 actual editor UI, persisted versions, print re-entry and exact PDF PASS.');
+}
+
 function writeEmulatorConfig() {
   const dir = mkdtempSync(path.join(tmpdir(), 'click360-r37-2-4-'));
   writeFileSync(path.join(dir, 'firestore.rules'), rules);
@@ -424,7 +553,9 @@ function writeEmulatorConfig() {
     firestore: { rules: 'firestore.rules' },
     emulators: {
       auth: { host: '127.0.0.1', port: authPort },
-      firestore: { host: '127.0.0.1', port: firestorePort },
+      firestore: { host: '127.0.0.1', port: firestorePort, websocketPort:firestorePort + 1 },
+      hub: { host:'127.0.0.1', port:firestorePort + 2 },
+      logging: { host:'127.0.0.1', port:firestorePort + 3 },
       ui: { enabled: false }
     }
   }, null, 2));
@@ -538,10 +669,11 @@ async function run() {
     assert(JSON.stringify(traces[6].patterns) === JSON.stringify(['XX', 'XX', 'XX']), 'quantity=6 must be three full rows');
     assert(traces[10].patterns.length === 5 && traces[10].patterns.every((pattern) => pattern === 'XX'), 'quantity=10 must be five full rows');
 
-    assert(reopenedA.pageErrors.length === 0, `Reopened Device A unexpected errors: ${JSON.stringify(reopenedA.pageErrors)}`);
     assert(deviceB.pageErrors.length === 0, `Device B unexpected errors: ${JSON.stringify(deviceB.pageErrors)}`);
-    await reopenedA.context.close();
     await deviceB.context.close();
+    await verifyEditorRoundTrip(reopenedA.page, testEnv, uid, created.id);
+    assert(reopenedA.pageErrors.length === 0, `Reopened Device A unexpected errors: ${JSON.stringify(reopenedA.pageErrors)}`);
+    await reopenedA.context.close();
 
     console.log(JSON.stringify({
       status: 'PASS', serializedBytes, initialRevision, afterSaveRevision: afterSave.revision,

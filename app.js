@@ -10876,7 +10876,7 @@ function parseMoney(value) {
       await renderUniversalLabelArtwork(canvas, product, documentModel);
       canvas.dataset.baseWidth = String(baseWidth);
       canvas.dataset.baseHeight = String(baseHeight);
-      return { widthMm, heightMm, baseWidth, baseHeight, layout };
+      return { widthMm, heightMm, baseWidth, baseHeight, layout, paper:documentModel.paper };
     }
     const w = baseWidth * scale;
     const h = baseHeight * scale;
@@ -10991,6 +10991,8 @@ function parseMoney(value) {
 	    let usedPrintSlots = new Set();
 	    let smartPrintStep = 1;
 	    let editorLayout = normalizedLabelLayout(initialTemplate?.layout);
+      let canonicalDraft = null;
+      let templateSavePending = false;
 	    const legacyPaperMap = { 'roll-4x2':'thermal-108', 'roll-small':'thermal-50x30' };
 	    const initialPaperType = legacyPaperMap[initialTemplate?.paperType] || initialTemplate?.paperType || 'thermal-60x40';
     if (initialTemplate && !initialTemplate.layout) {
@@ -11101,6 +11103,11 @@ function parseMoney(value) {
 	      if (smartPrintStep !== 7) scrollSmartPanelIntoView(targetPanel);
 	    };
     $$('[data-label-mode]', labelEditorModal).forEach((button) => button.onclick = () => {
+      if (button.dataset.labelMode === 'simple' && labelEditorModal.dataset.labelMode === 'expert') {
+        const draft = universalDocumentFromAdvancedState(product, getOptions(), Number($('#labelCopies').value));
+        closeModal();
+        return openLabelModal(product, activeTemplateId, { editorOnly:true, draft, profileId:activePrintProfileId });
+      }
       labelEditorModal.dataset.labelMode = button.dataset.labelMode;
       $$('[data-label-mode]', labelEditorModal).forEach((candidate) => candidate.classList.toggle('active', candidate === button));
       showSmartPrintStep(smartPrintStep);
@@ -11223,6 +11230,7 @@ function parseMoney(value) {
 	          showBarcode: $('#labelShowBarcode')?.checked !== false,
 	          shape: ['square','circle'].includes($('#labelShape')?.value) ? $('#labelShape').value : 'rounded',
 	          layout: normalizedLabelLayout(editorLayout),
+          canonicalDraft,
           priceFormat: $('#labelPriceFormat')?.value || _editorPriceFormat || 'full',
           yOffsetAdj: parseFloat($('#labelYOffset').value || '0'),
           nameScale: parseFloat($('#labelNameScale').value || '1.0'),
@@ -11280,7 +11288,10 @@ function parseMoney(value) {
       const copies = quantity.count;
       const validation = validateLabelPrintSetup(options, editorLayout, copies);
       const core = window.CLICK360_SMART_PRINT;
-      const paper = smartPaperFromOptions(options);
+      const documentModel = universalDocumentFromAdvancedState(product, options, copies);
+      const printPaper = smartPaperFromOptions(options);
+      const paper = documentModel ? { ...printPaper, ...window.CLICK360_UNIVERSAL_LABEL_CANVAS.toPrintPaper(documentModel),
+        businessId:editorBusinessId, status:options.profileStatus, measurementsConfirmed:options.measurementsConfirmed } : printPaper;
       const paperValidation = core?.validatePaperProfile(paper) || { valid:true, errors:[], warnings:[], paper };
       const sheetPlan = core?.buildSheetPlan([{ product, copies }], paper, { startSlot:options.startSlot, usedSlots:options.usedSlots })
         || buildLabelSheetPlan([{ product, copies }], options);
@@ -11364,6 +11375,7 @@ function parseMoney(value) {
     };
 
 	    let previewGeneration = 0;
+      let previewPaper;
 	    // Debug-only preview lifecycle log — enable via localStorage.setItem('CLICK360_DEBUG_LABEL_PREVIEW','1').
 	    // Never logs product/customer identity — only structural render facts (template id, element
 	    // counts, canvas size, timings, error). Added after a production incident where this preview
@@ -11380,7 +11392,14 @@ function parseMoney(value) {
 	       logPreviewDiagnostic('render_requested', { visibleElementCount, canvasWidthBefore: canvas.width, canvasHeightBefore: canvas.height });
 	       try {
 	         logPreviewDiagnostic('render_started');
-	         const result = await drawLabelOnCanvas(canvas, product, getOptions(2));
+         const surface = document.createElement('canvas');
+	         const result = await drawLabelOnCanvas(surface, product, getOptions(2));
+         if (generation !== previewGeneration || !canvas.isConnected || !result) return;
+         canvas.width = surface.width; canvas.height = surface.height;
+         canvas.dataset.baseWidth = surface.dataset.baseWidth;
+         canvas.dataset.baseHeight = surface.dataset.baseHeight;
+         canvas.getContext('2d').drawImage(surface, 0, 0);
+         previewPaper = result.paper;
 	         logPreviewDiagnostic('render_completed', {
 	           durationMs: Math.round(performance.now() - startedAt),
 	           canvasWidthAfter: canvas.width,
@@ -11468,17 +11487,24 @@ function parseMoney(value) {
 	      $('#labelToggleVisibility span').textContent = element.visible === false ? 'Mostrar' : 'Ocultar';
 	      $('#labelToggleLock span').textContent = element.locked === true ? 'Desbloquear' : 'Bloquear';
 	    };
-    const updateSelectedElement = () => {
+    const updateSelectedElement = (event) => {
       const key = elementSelect.value;
       const element = editorLayout[key];
       if (!element) return;
-      element.visible = $('#labelElementVisible').checked;
-      element.locked = $('#labelElementLocked').checked;
-      element.x = Number($('#labelElementX').value || 0);
-      element.y = Number($('#labelElementY').value || 0);
-      element.width = Math.max(8, Number($('#labelElementWidth').value || element.width || 20));
-      if (['qr','barcode','logo','image'].includes(key)) element.height = Math.max(key === 'qr' ? 90 : 8, Number($('#labelElementHeight').value || element.height || element.width));
-      else element.size = Math.max(6, Number($('#labelElementHeight').value || element.size || 10));
+      const input = event.target;
+      switch (input.id) {
+        case 'labelElementVisible': element.visible = input.checked; break;
+        case 'labelElementLocked': element.locked = input.checked; break;
+        case 'labelElementX': element.x = Number(input.value || 0); break;
+        case 'labelElementY': element.y = Number(input.value || 0); break;
+        case 'labelElementWidth': element.width = Math.max(key === 'qr' ? 90 : 8, Number(input.value || 8)); break;
+        case 'labelElementHeight':
+          if (['qr','barcode','logo','image'].includes(key)) element.height = Math.max(key === 'qr' ? 90 : 8, Number($('#labelElementHeight').value || element.height || element.width));
+          else element.size = Math.max(6, Number(input.value || 6));
+          break;
+      }
+      if (key === 'qr' && input.id === 'labelElementWidth') element.height = element.width;
+      if (key === 'qr' && input.id === 'labelElementHeight') element.width = element.height;
       updatePreview();
     };
     elementSelect.onchange = () => { syncElementControls(); updatePreview(); };
@@ -11529,6 +11555,7 @@ function parseMoney(value) {
 	    const applyPreset = (preset, announce = true) => {
 	      const widthMm = Math.max(10, Number($('#labelWidthMm').value || 60));
 	      const heightMm = Math.max(10, Number($('#labelHeightMm').value || 40));
+	      canonicalDraft = null;
 	      editorLayout = scaledDefaultLayout(widthMm, heightMm);
 	      Object.values(editorLayout).forEach((element) => { element.visible = false; });
 	      const visibleByPreset = {
@@ -11563,7 +11590,7 @@ function parseMoney(value) {
 	      if (announce) toast('Diseño aplicado');
 	    };
 	    $$('[data-label-preset]').forEach((button) => { button.onclick = () => applyPreset(button.dataset.labelPreset); });
-	    $('#labelResetAll').onclick = () => { editorLayout = normalizedLabelLayout(); $('#labelWidthMm').value = 60; $('#labelHeightMm').value = 88; syncElementControls(); updatePreview(); };
+	    $('#labelResetAll').onclick = () => { canonicalDraft = null; editorLayout = normalizedLabelLayout(); $('#labelWidthMm').value = 60; $('#labelHeightMm').value = 88; syncElementControls(); updatePreview(); };
 	    $('#labelPreviewLarge').onclick = async () => {
 	      await updatePreview();
 	      const previewRoot = document.createElement('div');
@@ -11603,11 +11630,19 @@ function parseMoney(value) {
 	      syncElementControls();
 	      updatePreview();
 	    });
-	    canvas.addEventListener('pointerdown', (event) => {
+	    const previewPoint = (event, baseWidth, baseHeight) => {
       const rect = canvas.getBoundingClientRect();
+      const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+      const paper = previewPaper;
+      if (!paper) return { x:(event.clientX - rect.left) * baseWidth / rect.width, y:(event.clientY - rect.top) * baseHeight / rect.height };
+      const point = engine.fromOutputPoint(paper, (event.clientX - rect.left) * paper.widthMm / rect.width,
+        (event.clientY - rect.top) * paper.heightMm / rect.height);
+      return { x:point.xMm * baseWidth / paper.widthMm, y:point.yMm * baseHeight / paper.heightMm };
+    };
+    canvas.addEventListener('pointerdown', (event) => {
       const baseWidth = Number(canvas.dataset.baseWidth || 260);
       const baseHeight = Number(canvas.dataset.baseHeight || 380);
-      const point = { x: (event.clientX - rect.left) * baseWidth / rect.width, y: (event.clientY - rect.top) * baseHeight / rect.height };
+      const point = previewPoint(event, baseWidth, baseHeight);
       const hit = Object.entries(editorLayout).filter(([, element]) => element.visible !== false).sort((a, b) => Number(b[1].z || 0) - Number(a[1].z || 0)).find(([key, element]) => {
         const bounds = hitBounds(key, element);
         return point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom;
@@ -11628,10 +11663,9 @@ function parseMoney(value) {
     });
     canvas.addEventListener('pointermove', (event) => {
       if (!dragState) return;
-      const rect = canvas.getBoundingClientRect();
       const baseWidth = Number(canvas.dataset.baseWidth || 260);
       const baseHeight = Number(canvas.dataset.baseHeight || 380);
-	      const point = { x: (event.clientX - rect.left) * baseWidth / rect.width, y: (event.clientY - rect.top) * baseHeight / rect.height };
+	      const point = previewPoint(event, baseWidth, baseHeight);
 	      const element = editorLayout[dragState.key];
 	      const snap = $('#labelSnap').checked ? 5 : 1;
 	      if (dragState.mode === 'resize') {
@@ -11663,33 +11697,37 @@ function parseMoney(value) {
     syncElementControls();
 
     // Apply template logic
-	    $('#applyTemplateSelect').onchange = (e) => {
-	       const tplId = e.target.value;
-	       if (!tplId) { activeTemplateId = ''; $('#deleteTemplateBtn').disabled = true; updateLabelEditorIdentity(); return; }
-	       const tpl = labelTemplatesForBiz(editorBusinessId).find(t => t.id === tplId);
+    const applyEditorTemplate = (tplId, draft = null) => {
+       canonicalDraft = null;
+	       if (!tplId && !draft) { activeTemplateId = ''; $('#deleteTemplateBtn').disabled = true; updateLabelEditorIdentity(); return; }
+	       const tpl = draft ? { ...(labelTemplatesForBiz(editorBusinessId).find(t => t.id === tplId) || {}),
+            id:tplId, universalDocument:draft, priceFormat:draft.priceFormat }
+            : labelTemplatesForBiz(editorBusinessId).find(t => t.id === tplId);
 	       if (tpl) {
 	          activeTemplateId = tpl.id;
 	          $('#deleteTemplateBtn').disabled = false;
-	          const universalDoc = tpl.universalDocument ? universalDocumentFromTemplate(tpl) : null;
+	          const universalDoc = draft || (tpl.universalDocument ? universalDocumentFromTemplate(tpl) : null);
 	          const universalPaper = universalDoc?.paper || null;
-	          editorLayout = universalDoc ? legacyLayoutFromUniversalDocument(universalDoc) : normalizedLabelLayout(tpl.layout);
+	          const objectIds = {};
+	          editorLayout = universalDoc ? legacyLayoutFromUniversalDocument(universalDoc, objectIds) : normalizedLabelLayout(tpl.layout);
 	          if (!tpl.layout && !universalDoc) {
 	            const legacyOffset = Number(tpl.yOffsetAdj || 0);
 	            Object.values(editorLayout).forEach((element) => { element.y = Number(element.y || 0) + legacyOffset; });
 	            editorLayout.name.size *= Number(tpl.nameScale || 1);
 	            editorLayout.price.size *= Number(tpl.priceScale || 1);
 	          }
-          $('#labelBgColor').value = safeColor(tpl.bgColor, '#ffffff');
-          $('#qrBgColor').value = safeColor(tpl.qrBgColor || tpl.bgColor, '#ffffff');
-          $('#labelFgColor').value = safeColor(tpl.fgColor, '#000000');
+          $('#labelBgColor').value = safeColor(universalDoc?.style?.background ?? tpl.bgColor, '#ffffff');
+          $('#qrBgColor').value = safeColor(universalDoc?.qrStyle?.background ?? (tpl.qrBgColor || tpl.bgColor), '#ffffff');
+          $('#labelFgColor').value = safeColor(universalDoc?.style?.foreground ?? tpl.fgColor, '#000000');
           $('#labelSocial').value = tpl.social || '';
           $('#labelAddress').value = tpl.address || '';
-	          $('#labelYOffset').value = tpl.layout ? (tpl.yOffsetAdj || 0) : 0;
-	          $('#labelNameScale').value = tpl.layout ? (tpl.nameScale || 1.0) : 1.0;
-	          $('#labelPriceScale').value = tpl.layout ? (tpl.priceScale || 1.0) : 1.0;
+	          $('#labelYOffset').value = !universalDoc && tpl.layout ? (tpl.yOffsetAdj || 0) : 0;
+	          $('#labelNameScale').value = !universalDoc && tpl.layout ? (tpl.nameScale || 1.0) : 1.0;
+	          $('#labelPriceScale').value = !universalDoc && tpl.layout ? (tpl.priceScale || 1.0) : 1.0;
           $('#labelWidthMm').value = universalPaper?.widthMm || tpl.widthMm || 60;
           $('#labelHeightMm').value = universalPaper?.heightMm || tpl.heightMm || 88;
-	          $('#labelPaperType').value = legacyPaperMap[tpl.paperType] || tpl.paperType || universalPaper?.id || 'thermal-60x40';
+	          const paperType = universalPaper?.id || legacyPaperMap[tpl.paperType] || tpl.paperType || 'thermal-60x40';
+	          $('#labelPaperType').value = LABEL_PAPER_PRESETS[paperType] ? paperType : 'custom';
 	          $('#labelMediaWidth').value = universalPaper?.mediaWidthMm || tpl.mediaWidthMm || 0;
 	          $('#labelMediaHeight').value = universalPaper?.mediaHeightMm || tpl.mediaHeightMm || 0;
 	          $('#labelColumns').value = universalPaper?.columns || tpl.columns || 1;
@@ -11701,12 +11739,12 @@ function parseMoney(value) {
           $('#labelGapX').value = universalPaper?.gapXmm ?? tpl.gapXmm ?? 2;
           $('#labelGapY').value = universalPaper?.gapYmm ?? tpl.gapYmm ?? 2;
           $('#labelDpi').value = universalPaper?.dpi || tpl.dpi || 203;
-	          $('#labelContentRotation').value = [0,90,180,270].includes(Number(tpl.contentRotation)) ? String(tpl.contentRotation) : '0';
+	          $('#labelContentRotation').value = String(universalPaper?.contentRotation ?? ([90,180,270].includes(Number(tpl.contentRotation)) ? Number(tpl.contentRotation) : 0));
 	          $('#labelMeasurementsConfirmed').checked = tpl.measurementsConfirmed === true;
 	          $('#labelShowUrl').checked = tpl.showUrl === true;
-	          editorLayout.customText.visible = tpl.showUrl === true || editorLayout.customText.visible === true;
+	          if (!universalDoc) editorLayout.customText.visible = tpl.showUrl === true || editorLayout.customText.visible === true;
 	          $('#labelShowBarcode').checked = tpl.showBarcode !== false;
-	          $('#labelShape').value = ['square','circle'].includes(tpl.shape) ? tpl.shape : 'rounded';
+	          $('#labelShape').value = universalPaper?.shape ?? (['square','circle'].includes(tpl.shape) ? tpl.shape : 'rounded');
           $('#labelTaxDisplay').value = tpl.taxDisplay || 'inherit';
           $('#labelQrMargin').value = tpl.qrMargin || 5;
           $('#labelCustomText').value = tpl.customText || '';
@@ -11716,11 +11754,21 @@ function parseMoney(value) {
           $('#nameScaleVal').textContent = ($('#labelNameScale').value) + 'x';
           $('#priceScaleVal').textContent = ($('#labelPriceScale').value) + 'x';
           lastBgColor = $('#labelBgColor').value;
+          if (universalDoc) {
+            $('#labelCopies').value = universalDoc.quantity;
+            $('#labelStartSlot').value = universalDoc.startSlot;
+            const baseline = getOptions();
+            canonicalDraft = { document:universalDoc, objectIds, baseline };
+            canvasHistory = [JSON.stringify(editorLayout)];
+            canvasHistoryIndex = 0;
+          }
 	          syncElementControls();
 	          updateLabelEditorIdentity();
 	          updatePreview();
        }
     };
+
+    $('#applyTemplateSelect').onchange = (event) => applyEditorTemplate(event.target.value);
 
 	    const refreshTemplateSelect = () => {
 		      const updatedTemplates = labelTemplatesForBiz(editorBusinessId);
@@ -11738,9 +11786,10 @@ function parseMoney(value) {
              toast('El guardado combinado de diseño y perfil aún no está disponible. Guarda el diseño por separado.', 'err');return null;
            }
 		       const previousState=cloneState(state);
-		       const existing = forceNew ? null : labelTemplatesForBiz(editorBusinessId).find((template) => template.id === activeTemplateId);
+		       let existing = forceNew ? null : labelTemplatesForBiz(editorBusinessId).find((template) => template.id === activeTemplateId);
 	       const name = nameOverride || prompt('Nombre de la plantilla:', suggestedName || existing?.name || 'Mi Plantilla QR');
 		       if (!name?.trim()) return null;
+         if (existing && !deferSave && existing.name !== name.trim()) existing = null;
 		       const currentOpts = getOptions();
 	       const universalDocument = universalDocumentFromAdvancedState(product, currentOpts,
 	         resolveLabelCopyResult($('#labelCopies')?.value, product.qty, $('#labelUseStock')?.checked === true).count);
@@ -11777,7 +11826,9 @@ function parseMoney(value) {
 		          shape: currentOpts.shape,
 		          businessId: editorBusinessId,
           layout: currentOpts.layout,
-          universalDocument,
+          universalDocument:labelTemplateDocumentForStorage(universalDocument, existing),
+          canonicalArtworkVersion:1,
+          universalProfileId:activePrintProfileId || existing?.universalProfileId || '',
           renderer:'universal-mm-v2',
           yOffsetAdj: currentOpts.yOffsetAdj,
           nameScale: currentOpts.nameScale,
@@ -11816,13 +11867,20 @@ function parseMoney(value) {
 	       refreshInventoryTemplateSection();
 	       return tpl;
 	    };
-	    $('#saveTemplateBtn').onclick = () => persistTemplate();
-	    $('#saveTemplateFromPrintBtn').onclick = () => persistTemplate({ suggestedName: activeTemplateId ? '' : 'Mi Plantilla QR' });
-	    $('#saveTemplateAsNewBtn').onclick = () => persistTemplate({ forceNew: true });
-	    $('#duplicateTemplateBtn').onclick = () => {
+    const saveDesign = (button, options) => {
+      if (templateSavePending) return;
+      templateSavePending = true;
+      return guardedAction(button, () => persistTemplate(options)).catch(error => {
+        toast(error.message || 'No se pudo guardar el diseño.', 'err');
+      }).finally(() => { templateSavePending = false; });
+    };
+	    $('#saveTemplateBtn').onclick = (event) => saveDesign(event.currentTarget);
+	    $('#saveTemplateFromPrintBtn').onclick = (event) => saveDesign(event.currentTarget, { suggestedName: activeTemplateId ? '' : 'Mi Plantilla QR' });
+	    $('#saveTemplateAsNewBtn').onclick = (event) => saveDesign(event.currentTarget, { forceNew: true });
+	    $('#duplicateTemplateBtn').onclick = (event) => {
 	      if (!editorBusinessIsActive()) return toast('El negocio activo cambió. Reabre el asistente.', 'err');
 	      const current = labelTemplatesForBiz(editorBusinessId).find((template) => template.id === activeTemplateId);
-	      persistTemplate({ forceNew: true, suggestedName: `${current?.name || 'Mi Plantilla QR'} - copia` });
+	      saveDesign(event.currentTarget, { forceNew: true, suggestedName: `${current?.name || 'Mi Plantilla QR'} - copia` });
 	    };
 	    $('#deleteTemplateBtn').onclick = async () => {
 	      if (!editorBusinessIsActive()) return toast('El negocio activo cambió. Reabre el asistente.', 'err');
@@ -12357,6 +12415,9 @@ function parseMoney(value) {
   function universalDocumentFromTemplate(template = {}) {
     const canvas = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     if (!canvas) return null;
+    if (template.canonicalArtworkVersion === 1 && template.universalDocument) {
+      return { ...canvas.normalizeDocument(template.universalDocument), priceFormat:template.priceFormat || 'full' };
+    }
     // r37.1 (P0-B, red-design bug): resolve color BEFORE normalizing, and
     // fold it into the SAME normalizeDocument() call that resolves
     // paper/objects. The prior version called normalizeDocument() first
@@ -12401,7 +12462,7 @@ function parseMoney(value) {
       renderOptions
     };
   }
-  function legacyLayoutFromUniversalDocument(sourceDocument = {}) {
+  function legacyLayoutFromUniversalDocument(sourceDocument = {}, objectIds = {}) {
     const canvas = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     if (!canvas) return normalizedLabelLayout();
     const documentModel = canvas.normalizeDocument(sourceDocument);
@@ -12412,8 +12473,9 @@ function parseMoney(value) {
     Object.keys(layout).forEach((key) => { layout[key].visible = false; });
     const keyForType = { qr:'qr', barcode:'barcode', name:'name', price:'price', sku:'code', text:'customText', image:'image' };
     documentModel.objects.forEach((object) => {
-      const key = keyForType[object.type];
-      if (!key || !layout[key]) return;
+      const key = Object.hasOwn(layout, object.id) ? object.id : keyForType[object.type];
+      if (!key || !layout[key] || Object.hasOwn(objectIds, key)) return;
+      objectIds[key] = object.id;
       const width = object.widthMm / Math.max(1, paper.widthMm) * baseWidth;
       const height = object.heightMm / Math.max(1, paper.heightMm) * baseHeight;
       const originX = object.xMm / Math.max(1, paper.widthMm) * baseWidth;
@@ -12426,9 +12488,9 @@ function parseMoney(value) {
         rotation:object.rotation || 0,
         z:object.z,
         x:isBox ? originX : originX + width / 2,
-        y:isBox ? originY : originY + height,
+        y:isBox ? originY : originY + height * 0.8,
         width,
-        ...(isBox ? { height } : { size:Math.max(6, height / 1.35) })
+        ...(isBox ? { height } : { size:height * 0.72 })
       };
       if (key === 'customText') layout[key].text = object.text || layout[key].text || '';
     });
@@ -12479,6 +12541,10 @@ function parseMoney(value) {
     const profiles = catalog ? catalog.labelProfiles : labelProfilesForBiz(businessId);
     const deviceState = catalog ? {} : loadPrintDeviceState(businessId);
     const smartPrint = window.CLICK360_SMART_PRINT;
+    const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+    const artworkPaper = template.universalDocument?.paper;
+    const compatibleArtwork = paper => !artworkPaper || (Math.abs(paper.widthMm - artworkPaper.widthMm) < 0.01
+      && Math.abs(paper.heightMm - artworkPaper.heightMm) < 0.01);
     const candidates = [profileId, template?.universalProfileId, template?.paperProfileId, deviceState?.universalProfileId, deviceState?.selectedProfileId].filter(Boolean);
     const asUniversal = raw => {
       if (raw.universalPaper) return smartPrint?.applyUniversalDeviceCalibration(raw, deviceState) || raw;
@@ -12498,9 +12564,8 @@ function parseMoney(value) {
       const raw = profiles.find(profile => profile?.id === id);
       if (!raw) continue;
       const profile = asUniversal(raw);
-      if (profile) return profile;
+      if (profile && (id === profileId || compatibleArtwork(profile.universalPaper))) return profile;
     }
-    const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     const templateDoc = template?.id || template?.layout || template?.universalDocument ? universalDocumentFromTemplate(template) : null;
     const templatePaper = templateDoc?.paper;
     // A fresh origin has no device preference. Recover a unique compatible
@@ -12513,7 +12578,7 @@ function parseMoney(value) {
         const media = smartPrint.resolvePhysicalMedia(printPaper);
         return smartPrint.paperGeometryFingerprint({
           ...printPaper, mediaWidthMm:media.widthMm, mediaHeightMm:media.heightMm,
-          contentRotation:normalized.contentRotation
+          contentRotation:artworkPaper ? 0 : normalized.contentRotation
         }) + `|${normalized.orientation}|${normalized.shape}`;
       };
       const expected = geometry(templatePaper);
@@ -12537,12 +12602,19 @@ function parseMoney(value) {
     }
     return null;
   }
-  function mergeUniversalPaperIntoDocument(sourceDocument, universalPaper) {
+  function mergeUniversalPaperIntoDocument(sourceDocument, universalPaper, preserveArtwork = false) {
     const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     if (!canvasApi) return sourceDocument;
     const normalized = canvasApi.normalizeDocument(sourceDocument);
     if (!universalPaper) return normalized;
-    return canvasApi.normalizeDocument({ ...normalized, paper:{ ...normalized.paper, ...universalPaper } });
+    const paper = { ...normalized.paper, ...universalPaper };
+    if (preserveArtwork) {
+      if (Math.abs(paper.widthMm - normalized.paper.widthMm) >= 0.01 || Math.abs(paper.heightMm - normalized.paper.heightMm) >= 0.01)
+        throw Object.assign(new Error('El perfil tiene otro tamaño de adhesivo. Elige un perfil compatible con el diseño.'), { code:'label-profile-sticker-mismatch' });
+      Object.assign(paper, { widthMm:normalized.paper.widthMm, heightMm:normalized.paper.heightMm,
+        contentRotation:normalized.paper.contentRotation, shape:normalized.paper.shape });
+    }
+    return canvasApi.normalizeDocument({ ...normalized, paper });
   }
   // Resolves the advanced wizard's named-field layout (business/address/tax/social/phone/stock/
   // variant/customText/logo) into literal text/imageData so the canonical Universal renderer can
@@ -12583,9 +12655,53 @@ function parseMoney(value) {
       };
     });
   }
+  function reconcileAdvancedLabelDraft(product, options, quantity) {
+    const { document:source, objectIds, baseline } = options.canonicalDraft;
+    const before = new Map(resolvedAdvancedLayout(product, baseline).map(object => [object.id, object]));
+    const after = resolvedAdvancedLayout(product, options);
+    const changes = new Map();
+    const added = [];
+    for (const candidate of after) {
+      const previous = before.get(candidate.id);
+      const patch = Object.fromEntries(Object.entries(candidate).filter(([key, value]) => key !== 'id' && key !== 'type' && value !== previous[key]));
+      if (objectIds[candidate.id]) changes.set(objectIds[candidate.id], patch);
+      else if (candidate.visible && Object.keys(patch).length) added.push(candidate);
+    }
+    const paper = { ...source.paper };
+    for (const key of ['widthMm','heightMm','mediaWidthMm','mediaHeightMm','columns','rows','gapXmm','gapYmm',
+      'marginTopMm','marginRightMm','marginBottomMm','marginLeftMm','dpi','shape','contentRotation','xOffsetMm','yOffsetMm']) {
+      if (options[key] !== baseline[key]) paper[key] = options[key];
+    }
+    if (options.paperType !== baseline.paperType) {
+      paper.id = options.paperType;
+      paper.mediaType = options.mediaType;
+    }
+    if (paper.heightMm !== source.paper.heightMm || paper.gapYmm !== source.paper.gapYmm) paper.pitchMm = 0;
+    const style = { ...source.style };
+    const qrStyle = { ...source.qrStyle };
+    if (options.bgColor !== baseline.bgColor) style.background = options.bgColor;
+    if (options.fgColor !== baseline.fgColor) style.foreground = qrStyle.foreground = options.fgColor;
+    if (options.qrBgColor !== baseline.qrBgColor) qrStyle.background = options.qrBgColor;
+    if (options.qrMargin !== baseline.qrMargin) qrStyle.quietZoneModules = Math.max(4, Math.round(options.qrMargin * 0.625));
+    return {
+      ...source, paper, style, qrStyle, renderOptions:null, quantity, startSlot:options.startSlot,
+      objects:[...source.objects.map(object => ({ ...object, ...changes.get(object.id) })), ...added]
+    };
+  }
+  function labelTemplateDocumentForStorage(documentModel, existing) {
+    const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+    // Calibration from this device must never become part of a shared design.
+    const stored = existing?.universalDocument?.paper;
+    const paper = { ...documentModel.paper, xOffsetMm:stored?.xOffsetMm ?? 0, yOffsetMm:stored?.yOffsetMm ?? 0,
+      scaleX:stored?.scaleX ?? 1, scaleY:stored?.scaleY ?? 1 };
+    return engine.normalizeDocument({ ...documentModel, paper });
+  }
   function universalDocumentFromAdvancedState(product, options = {}, quantity = 1) {
     const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     if (!canvasApi) return null;
+    if (options.canonicalDraft) {
+      return { ...canvasApi.normalizeDocument(reconcileAdvancedLabelDraft(product, options, quantity)), priceFormat:options.priceFormat || 'full' };
+    }
     // r37.1 (P0-B): resolve renderOptions BEFORE normalizing (see the
     // matching comment in universalDocumentFromTemplate) so style/qrStyle
     // are correct on the document normalizeDocument() itself returns, not
@@ -12688,7 +12804,8 @@ function parseMoney(value) {
     let documentModel = sourceDocument
       ? canvasApi.normalizeDocument(sourceDocument)
       : universalDocumentFromTemplate(resolvedTemplate);
-    documentModel = mergeUniversalPaperIntoDocument(documentModel, profile.universalPaper);
+    documentModel = mergeUniversalPaperIntoDocument(documentModel, profile.universalPaper,
+      Boolean(sourceDocument || resolvedTemplate?.universalDocument?.paper));
     const resolvedPriceFormat = priceFormat || sourceDocument?.priceFormat || resolvedTemplate?.priceFormat || 'full';
     documentModel = canvasApi.normalizeDocument({
       ...documentModel,
@@ -13192,7 +13309,8 @@ function parseMoney(value) {
     const templateDocument = template => {
       const document = universalLabelDocument(template || {});
       const profile = resolveLabelPrintProfile(businessId, template || {});
-      return { ...mergeUniversalPaperIntoDocument(document, profile?.universalPaper), priceFormat:document.priceFormat, profileId:profile?.id === 'template-paper' ? '' : profile?.id };
+      return { ...mergeUniversalPaperIntoDocument(document, profile?.universalPaper, Boolean(template?.universalDocument?.paper)),
+        priceFormat:document.priceFormat, profileId:profile?.id === 'template-paper' ? '' : profile?.id };
     };
     const savedProfile = resolveLabelPrintProfile(businessId, initialTemplate || {});
     const initialProfile = savedProfile?.id === 'template-paper' ? null : savedProfile;
@@ -13200,8 +13318,8 @@ function parseMoney(value) {
     editor.open({
       product,
       initialTemplate,
-      initialProfile,
-      initialDocument: templateDocument(initialTemplate),
+      initialProfile:options.profileId ? { id:options.profileId } : initialProfile,
+      initialDocument: options.draft || templateDocument(initialTemplate),
       templateDocument,
       // Single price-format source: mirrors the exact formatter buildUniversalLabelPrintNode()
       // uses at print/PDF time (labelFmt), so the editor preview never diverges from output.
@@ -13226,7 +13344,8 @@ function parseMoney(value) {
         const existing = state.settings.labelTemplates.find((template) => template.id === templateId && template.businessId === businessId);
         const template = {
           ...(existing || {}), id:existing?.id || uid('tpl'), name, businessId,
-          universalDocument:canvasApi.normalizeDocument(universalDocument), widthMm:universalDocument.paper.widthMm,
+          universalDocument:labelTemplateDocumentForStorage(universalDocument, existing), widthMm:universalDocument.paper.widthMm,
+          canonicalArtworkVersion:1,
           heightMm:universalDocument.paper.heightMm, columns:universalDocument.paper.columns, rows:universalDocument.paper.rows,
           paperType:universalDocument.paper.id, dpi:universalDocument.paper.dpi,
           renderer:'universal-mm-v2', universalProfileId:activeProfileId || '', schemaVersion:2,
@@ -13288,7 +13407,7 @@ function parseMoney(value) {
         return printUniversalLabels(product, snapshot, providerId);
       },
       printCalibration:(universalDocument) => printUniversalCalibration(universalDocument),
-      openAdvanced:() => openAdvancedLabelModal(product, initialTemplateId)
+      openAdvanced:(draft, templateId, profileId) => openAdvancedLabelModal(product, templateId, { advancedOnly:true, draft, profileId })
     });
   }
   window.click360UniversalLabelTest = {
