@@ -12369,6 +12369,13 @@ function parseMoney(value) {
        toast('Imagen de etiqueta descargada');
     };
 
+    if (options.draft || initialTemplate?.universalDocument) {
+      applyEditorTemplate(activeTemplateId, options.draft);
+      const linkedProfileId = options.profileId ?? initialTemplate?.universalProfileId;
+      if (printProfiles.some(profile => profile.id === linkedProfileId)) activePrintProfileId = linkedProfileId;
+      refreshPrintProfileSelect();
+    }
+    if (options.advancedOnly) $('[data-label-mode="expert"]', labelEditorModal).click();
     $('#copyLabelCode').onclick = () => {
        navigator.clipboard?.writeText(product.code);
        toast('Código copiado');
