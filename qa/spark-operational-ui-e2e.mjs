@@ -291,6 +291,20 @@ try{
       'Modular inventory sends exactly the requested number of labels to the browser');
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     assert((await record('products',created.id)).stock===10,'Printing labels does not change server inventory');
+    await page.locator(`[data-label="${created.id}"]`).click();
+    await page.locator('#quickLabelHomeEdit').click();
+    const paperPanel=page.locator('.ulcLeft');
+    if(!await paperPanel.evaluate(panel=>panel.open))await paperPanel.locator('summary').first().click();
+    await page.locator('#ulcContentRotation').selectOption('90');
+    await resetStatus();await page.locator('#ulcSaveTemplateAsNew').click();await confirmed();
+    const savedTemplate=await page.evaluate(()=>click360GetTenantState().settings.labelTemplates.find(t=>t.name==='Etiqueta universal'));
+    assert(savedTemplate?.id,'The actual editor projects its confirmed template');
+    const serverTemplate=await record('labelTemplates',savedTemplate.id);
+    const templateLedger=await record('operationLedger',serverTemplate.lastOperationId);
+    assert(serverTemplate.universalDocument.paper.contentRotation===90&&serverTemplate.universalDocument.paper.mediaWidthMm===100
+      &&templateLedger.kind==='scoped_settings'&&templateLedger.result.settingsId===savedTemplate.id,'Rotation survives a real modular template write with the carrier unchanged');
+    assert((await readCloud(env,uid)).revision===legacyBefore.revision,'Creating a design cannot update legacy');
+    await page.locator('#modalRoot .ulcHeader [data-close]').click();
     await page.locator('#productSearch').fill('SPARK-NEW');await page.locator(`[data-edit="${created.id}"]`).click();
     await page.locator('#pName').fill('Editado sintético modular');await resetStatus();await page.locator('#productForm button[type="submit"]').click();await confirmed();
     assert((await record('products',created.id)).name==='Editado sintético modular','Product metadata edit committed');

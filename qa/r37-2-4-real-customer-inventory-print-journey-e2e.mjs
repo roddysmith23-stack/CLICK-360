@@ -473,14 +473,23 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
   await page.locator('#ulcPriceFormat').selectOption('abbr');
   const templateA = await save('#ulcSaveTemplateAsNew', 'P0 lienzo A');
   const first = templateA.universalDocument;
+  assertStrict.equal(first.paper.contentRotation, 90);
   assert(first.objects.some(object => object.text === 'Texto sintético A' && object.xMm === 6.25), 'Simple save must preserve fractional mm');
+  await page.locator('#ulcFitScreen').click();
   const selected = page.locator('.ulcObject.selected');
   const bounds = await selected.boundingBox();
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  const center = { x:bounds.x + bounds.width / 2, y:bounds.y + bounds.height / 2 };
+  assert(await page.evaluate(({ x,y }) => document.elementFromPoint(x,y)?.closest('.ulcObject')?.classList.contains('selected'), center),
+    'The rotated hitbox must be visible at its painted center');
+  const originalY = Number(await page.locator('#ulcY').inputValue());
+  await page.mouse.move(center.x, center.y);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width / 2 + 9, bounds.y + bounds.height / 2 + 12, { steps:3 });
+  await page.mouse.move(center.x - 9, center.y + 8, { steps:3 });
   await page.mouse.up();
+  assert(Number(await page.locator('#ulcY').inputValue()) > originalY, 'Moving left on a 90° label must increase canonical Y');
   await page.locator('#ulcUndo').click();
+  assertStrict.equal(await page.locator('#ulcContentRotation').inputValue(), '90');
+  assertStrict.equal(Number(await page.locator('#ulcY').inputValue()), originalY);
   await page.locator('#ulcAdvanced').click();
   assertStrict.equal(await page.locator('#labelContentRotation').inputValue(), '90');
   // A Save As without editing must neither flatten duplicate types nor move

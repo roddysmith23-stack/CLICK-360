@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import './modular-ui-adapter.js';
+import './universal-label-canvas.js';
 
 // Execute the existing PWA handlers, not a replacement print interface. This
 // contract does not certify the advanced field whitelist in deployed Rules.
@@ -14,7 +15,8 @@ const nodes=new Map(),commands=[],toasts=[];
 let sequence=0;
 const context=vm.createContext({structuredClone,JSON,Date,console,
   window:{click360SparkOperationalSession:{identity},click360Auth:{currentUser:{uid:identity.ownerUid}},
-    CLICK360_MODULAR_UI_ADAPTER:globalThis.CLICK360_MODULAR_UI_ADAPTER},
+    CLICK360_MODULAR_UI_ADAPTER:globalThis.CLICK360_MODULAR_UI_ADAPTER,
+    CLICK360_UNIVERSAL_LABEL_CANVAS:globalThis.CLICK360_UNIVERSAL_LABEL_CANVAS},
   state:{settings:{labelTemplates:[structuredClone(original)],labelProfiles:[]}},
   cloneState:structuredClone,uid:prefix=>`${prefix}-${++sequence}`,
   prompt:()=> 'Renamed',confirm:()=>true,toast:message=>toasts.push(message),renderApp:()=>{},addAudit:()=>{},
@@ -52,7 +54,7 @@ assert.equal(context.state.settings.labelTemplates[1].isDefault,false,'Deletion 
 // The advanced editor's own persistence function must retain non-rendered
 // historical fields. A profile+template operation remains explicitly gated.
 context.state={settings:{labelTemplates:[structuredClone(original)],labelProfiles:[]}};
-Object.assign(context,{activeTemplateId:'template',editorBusinessId:identity.businessId,
+Object.assign(context,{activeTemplateId:'template',activePrintProfileId:'profile',editorBusinessId:identity.businessId,
   editorBusinessIsActive:()=>true,product:{qty:37},getOptions:()=>new Proxy({bgColor:'#abcdef',layout:{},widthMm:40,heightMm:30},{get:(target,key)=>target[key]??0}),
   $:()=>({value:'1',checked:false}),resolveLabelCopyResult:()=>({count:1}),
   universalDocumentFromAdvancedState:(_product,_options,quantity)=>({quantity,paper:{widthMm:40,heightMm:30}}),
@@ -61,7 +63,11 @@ Object.assign(context,{activeTemplateId:'template',editorBusinessId:identity.bus
 const advancedStart=source.indexOf('    const persistTemplate = async ');
 const advancedEnd=source.indexOf("    $('#saveTemplateBtn').onclick",advancedStart);
 assert(advancedStart>0&&advancedEnd>advancedStart,'Actual advanced editor boundary must exist');
-vm.runInContext(`${source.slice(advancedStart,advancedEnd)};globalThis.runPersistTemplate=persistTemplate;`,context);
+const storageStart=source.indexOf('  function labelTemplateDocumentForStorage(');
+const storageEnd=source.indexOf('  function universalDocumentFromAdvancedState(',storageStart);
+assert(storageStart>0&&storageEnd>storageStart,'Actual canonical document storage boundary must exist');
+vm.runInContext(`${source.slice(storageStart,storageEnd)}
+  ${source.slice(advancedStart,advancedEnd)};globalThis.runPersistTemplate=persistTemplate;`,context);
 const advancedBefore=structuredClone(context.state);
 assert.equal(await context.runPersistTemplate({deferSave:true}),null);
 assert.deepEqual(context.state,advancedBefore,'Unsupported combined operation stops before mutation');
@@ -70,6 +76,9 @@ assert.equal(commands.at(-1).command.input.expectedRecordVersion,4);
 assert.equal(commands.at(-1).command.input.changes.bgColor,'#abcdef');
 assert.deepEqual(commands.at(-1).command.input.changes.unrecognizedHistoricalPreference,original.unrecognizedHistoricalPreference);
 assert.equal(commands.at(-1).command.input.changes.universalDocument.quantity,1,'Print copies do not inherit stock quantity');
+assert.equal(commands.at(-1).command.input.changes.universalProfileId,'profile');
+assert.equal(commands.at(-1).command.input.changes.universalDocument.canonicalArtworkVersion,1);
+assert(!Object.hasOwn(commands.at(-1).command.input.changes,'canonicalArtworkVersion'),'Artwork version stays inside the existing Rules-allowed document');
 
 const profileStart=source.indexOf('    const persistPrintProfile = async ');
 const profileEnd=source.indexOf("    $('#savePrintProfileBtn').onclick",profileStart);

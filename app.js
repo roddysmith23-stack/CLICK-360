@@ -11797,7 +11797,7 @@ function parseMoney(value) {
 		       let existing = forceNew ? null : labelTemplatesForBiz(editorBusinessId).find((template) => template.id === activeTemplateId);
 	       const name = nameOverride || prompt('Nombre de la plantilla:', suggestedName || existing?.name || 'Mi Plantilla QR');
 		       if (!name?.trim()) return null;
-         if (existing && !deferSave && existing.name !== name.trim()) existing = null;
+         if (existing && !nameOverride && existing.name !== name.trim()) existing = null;
 		       const currentOpts = getOptions();
 	       const universalDocument = universalDocumentFromAdvancedState(product, currentOpts,
 	         resolveLabelCopyResult($('#labelCopies')?.value, product.qty, $('#labelUseStock')?.checked === true).count);
@@ -11835,7 +11835,6 @@ function parseMoney(value) {
 		          businessId: editorBusinessId,
           layout: currentOpts.layout,
           universalDocument:labelTemplateDocumentForStorage(universalDocument, existing),
-          canonicalArtworkVersion:1,
           universalProfileId:activePrintProfileId || existing?.universalProfileId || '',
           renderer:'universal-mm-v2',
           yOffsetAdj: currentOpts.yOffsetAdj,
@@ -12422,7 +12421,7 @@ function parseMoney(value) {
   function universalDocumentFromTemplate(template = {}) {
     const canvas = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     if (!canvas) return null;
-    if (template.canonicalArtworkVersion === 1 && template.universalDocument) {
+    if (template.universalDocument?.canonicalArtworkVersion === 1) {
       return { ...canvas.normalizeDocument(template.universalDocument), priceFormat:template.priceFormat || 'full' };
     }
     // r37.1 (P0-B, red-design bug): resolve color BEFORE normalizing, and
@@ -12701,7 +12700,7 @@ function parseMoney(value) {
     const stored = existing?.universalDocument?.paper;
     const paper = { ...documentModel.paper, xOffsetMm:stored?.xOffsetMm ?? 0, yOffsetMm:stored?.yOffsetMm ?? 0,
       scaleX:stored?.scaleX ?? 1, scaleY:stored?.scaleY ?? 1 };
-    return engine.normalizeDocument({ ...documentModel, paper });
+    return { ...engine.normalizeDocument({ ...documentModel, paper }), canonicalArtworkVersion:1 };
   }
   function universalDocumentFromAdvancedState(product, options = {}, quantity = 1) {
     const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
@@ -13352,7 +13351,6 @@ function parseMoney(value) {
         const template = {
           ...(existing || {}), id:existing?.id || uid('tpl'), name, businessId,
           universalDocument:labelTemplateDocumentForStorage(universalDocument, existing), widthMm:universalDocument.paper.widthMm,
-          canonicalArtworkVersion:1,
           heightMm:universalDocument.paper.heightMm, columns:universalDocument.paper.columns, rows:universalDocument.paper.rows,
           paperType:universalDocument.paper.id, dpi:universalDocument.paper.dpi,
           renderer:'universal-mm-v2', universalProfileId:activeProfileId || '', schemaVersion:2,
