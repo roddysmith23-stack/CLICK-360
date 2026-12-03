@@ -9,6 +9,8 @@ assert(!requested||['chromium','webkit','android'].includes(requested),'Use a lo
 const android=requested==='android';
 const files=['spark-modular-migration.js','spark-modular-recovery.js','v16-storage.js','spark-migration-bootstrap.js'];
 const sources=await Promise.all(files.map(file=>readFile(file,'utf8')));
+const supportSources=await Promise.all(['p0a-journal-reader.js','device-health-readonly.js','modular-operation-journal.js']
+  .map(file=>readFile(file,'utf8')));
 const baseline=execFileSync('git',['show','470456c28bb7d09d26c73cd331cbe9ca8971ec83:spark-migration-bootstrap.js'],{encoding:'utf8'});
 
 for(const name of requested?[requested]:['chromium','webkit']){
@@ -57,13 +59,96 @@ for(const name of requested?[requested]:['chromium','webkit']){
           readLocal:()=>CLICK360_V16_STORAGE.getSnapshot(tenant),
           readSecondaryCache:options=>options?.allowUnconfirmedReceipt===true
             ?{primary:localStorage.getItem('synthetic-legacy-cache'),older:null,metadata:'synthetic unconfirmed receipt'}:null}};
-        window.CLICK360_MODULAR_JOURNAL={open:async()=>({
-          assertOwnerCoverage:async()=>({enumerationComplete:true,recordCount:0}),close(){}})};
         try{await CLICK360_SPARK_MIGRATION_BOOTSTRAP.create(FIXTURE.options).verifyLocalHandoff();}
         catch(error){if(error.message==='SPARK_LOCAL_HANDOFF_PIN_REQUIRED')return;throw error;}
         throw Error('BASELINE_BLOCK_NOT_REPRODUCED');
       });
       await page.addScriptTag({content:sources.at(-1)});
+      for(const content of supportSources)await page.addScriptTag({content});
+      await page.evaluate(async()=>{
+        const {tenant,options,before}=FIXTURE;
+        window.click360TenantContext=tenant;
+        window.click360User={uid:tenant.authUid,ownerId:tenant.authUid,role:'owner'};
+        window.click360IsMixedBuild=()=>false;
+        window.click360StartupDiagnostic={phase:'FAILED',
+          errorCode:'STARTUP_VERIFY_LOCAL_HANDOFF_SPARK_SECONDARY_LOCAL_REVIEW_REQUIRED'};
+        const changeRecord=record=>new Promise((resolve,reject)=>{
+          const open=indexedDB.open('CLICK360_V16_DB');
+          open.onerror=()=>reject(open.error);
+          open.onsuccess=()=>{
+            const db=open.result,tx=db.transaction('tenantSnapshots','readwrite');
+            tx.objectStore('tenantSnapshots').put(record);
+            tx.oncomplete=()=>{db.close();resolve();};
+            tx.onabort=()=>{db.close();reject(tx.error);};
+          };
+        });
+        const historical={...before};
+        delete historical.cloudCapacityBlocked;
+        delete historical.pendingOperations;
+        for(const [record,reviewCode,flags] of [
+          [historical,'LOCAL_RECORD_UNVERIFIED',['CAPACITY_NOT_EXPLICITLY_FALSE','PENDING_REFERENCES_NOT_AN_ARRAY']],
+          [{...before,cloudCapacityBlocked:true},'CAPACITY_PENDING',['CAPACITY_NOT_EXPLICITLY_FALSE']],
+          [{...before,pendingOperations:['synthetic-pending-reference']},'LOCAL_OPERATIONS_PENDING',['PENDING_REFERENCES_PRESENT']],
+          [{...before,cloudCapacityBlocked:'false',pendingOperations:null},'LOCAL_RECORD_UNVERIFIED',
+            ['CAPACITY_NOT_EXPLICITLY_FALSE','PENDING_REFERENCES_NOT_AN_ARRAY']]
+        ]){
+          await changeRecord(record);
+          try{
+            await CLICK360_SPARK_MIGRATION_BOOTSTRAP.create(options).verifyLocalHandoff();
+            throw Error('UNVERIFIED_FIXTURE_UNLOCKED');
+          }catch(error){
+            if(error.message!=='SPARK_SECONDARY_LOCAL_REVIEW_REQUIRED'||error.localReviewCode!==reviewCode)throw error;
+          }
+          const storageBefore=JSON.stringify(localStorage);
+          const report=await CLICK360_DEVICE_READONLY_SUPPORT.inspectStartup({localReviewCode:reviewCode});
+          if(report.reviewCode!==reviewCode||JSON.stringify(report.indexedDb.blockedPredicates)!==JSON.stringify(flags)
+            ||report.indexedDb.types.pendingOperations!==(Object.hasOwn(record,'pendingOperations')
+              ?record.pendingOperations===null?'null':'array':'absent')
+            ||report.indexedDb.pendingReferenceCount!==(Array.isArray(record.pendingOperations)?record.pendingOperations.length:null)
+            ||!report.journal.enumerationComplete||report.journal.recordCount!==0||report.remoteLedgerChecked)
+            throw Error('STARTUP_REPORT_WRONG_CLASSIFICATION');
+          const raw=JSON.stringify(report);
+          if(raw.includes(tenant.authUid)||raw.includes('synthetic-pending-reference')||raw.includes('confirmed-product'))
+            throw Error('STARTUP_REPORT_PRIVATE_DATA_LEAK');
+          if(JSON.stringify(await options.readLocal())!==JSON.stringify(record)||JSON.stringify(localStorage)!==storageBefore)
+            throw Error('DIAGNOSTIC_MUTATED_LOCAL_COPY');
+        }
+        if((await indexedDB.databases?.())?.some(db=>db.name==='click360-modular-outbox-v1'))
+          throw Error('DIAGNOSTIC_CREATED_ABSENT_JOURNAL');
+        window.checkHistoricalJournal=async()=>{
+          const auth=click360Auth.currentUser;
+          const verifiedJournal=await CLICK360_MODULAR_JOURNAL.open();
+          verifiedJournal.close();
+          const payload={kind:'sale',actorUid:tenant.authUid,privateNote:'synthetic-uncommitted-sale'};
+          const payloadHash=await CLICK360_SPARK_MIGRATION.hash(payload);
+          const scope={ownerUid:tenant.authUid,businessId:FIXTURE.business,actorUid:tenant.authUid,payload,payloadHash};
+          await new Promise((resolve,reject)=>{
+            const open=indexedDB.open('click360-modular-outbox-v1');
+            open.onerror=()=>reject(open.error);
+            open.onsuccess=()=>{
+              const db=open.result,tx=db.transaction('operations','readwrite');
+              for(const state of ['queued','unknown','confirmed']){
+                tx.objectStore('operations').add({...scope,state,operationId:state,key:`${scope.ownerUid}:${scope.businessId}:${state}`});
+              }
+              tx.oncomplete=()=>{db.close();resolve();};
+              tx.onabort=()=>{db.close();reject(tx.error);};
+            };
+          });
+          const inspect=()=>CLICK360_DEVICE_READONLY_SUPPORT.inspectStartup({localReviewCode:'LOCAL_RECORD_UNVERIFIED'});
+          const {journal}=await inspect();
+          if(!journal.enumerationComplete||journal.recordCount!==3||journal.unknown!==1||journal.queued!==1
+            ||journal.projectionPending!==1||journal.payloadHashErrors!==0||!journal.fingerprint
+            ||JSON.stringify(journal).includes(payload.privateNote))
+            throw Error('DIAGNOSTIC_MISSED_REAL_OWNER_JOURNAL_ROWS');
+          const second=await inspect();
+          if(second.journal.fingerprint!==journal.fingerprint)throw Error('DIAGNOSTIC_CHANGED_JOURNAL');
+          click360Auth.currentUser={uid:'separate-account'};
+          try{await inspect();throw Error('DIAGNOSTIC_CROSSED_OWNER');}
+          catch(error){if(error.message!=='OWNER_SESSION_REQUIRED')throw error;}
+          finally{click360Auth.currentUser=auth;}
+        };
+        await changeRecord(before);
+      });
       await page.evaluate(async()=>{
         const {tenant,before,business,options}=FIXTURE,api=CLICK360_SPARK_MIGRATION;
         const proof=await CLICK360_SPARK_MIGRATION_BOOTSTRAP.create(options).verifyLocalHandoff();
@@ -86,6 +171,7 @@ for(const name of requested?[requested]:['chromium','webkit']){
           ||await api.hash(archive.content)!==installed.legacyArchiveHash
           ||archive.content.localStorageCopy.primary!==localStorage.getItem('synthetic-legacy-cache'))
           throw Error('SECONDARY_ARCHIVE_INVALID');
+        await window.checkHistoricalJournal();
       });
       console.log(`PASS ${name} secondary device, prior PIN_REQUIRED reproduced and local cache archived`);
     }finally{await context.close();}

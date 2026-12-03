@@ -3700,6 +3700,7 @@
     }
 
     document.getElementById('c360-protected-catalog-host')?.remove();
+    document.getElementById('c360-startup-local-review')?.remove();
     const msg = document.getElementById("c360-auth-msg");
     if (msg) msg.innerHTML = message;
 
@@ -4379,10 +4380,10 @@
         const sparkProjectId=db.app.options.projectId;
         if(!p0aRecoveryOnly&&['demo-click360-spark-modular','click360-staging-7620168025','click-360'].includes(sparkProjectId)
           && (window.click360User?.ownerId===user.uid || SPARK_WORKER_CONTEXT===ACTIVE_CONTEXT)){
+          const context=ACTIVE_CONTEXT;
           let sparkCoordinator=null;
           try{
             if(typeof window.CLICK360_SPARK_BOOTSTRAP?.create!=='function')throw Error('SPARK_BOOTSTRAP_MODULE_UNAVAILABLE');
-            const context=ACTIVE_CONTEXT;
             await startupStep('LOCAL_PREPARE',()=>window.click360PrepareTenantStorage?.(context));
             const coordinator=window.CLICK360_SPARK_BOOTSTRAP.create({projectId:sparkProjectId,db,ownerUid:context.ownerUid,actorUid:user.uid,
               deviceId:getDeviceId(),resolveUser:()=>auth.currentUser,resolveContext:()=>ACTIVE_CONTEXT,
@@ -4482,8 +4483,13 @@
             showGate(startupMessage,ACCESS_UI_STATES.RECOVERABLE_ERROR,
               {reason:String(error.code||error.message||'spark_bootstrap_failed')});
             STARTUP_ATTEMPT?.fail(error);
-            if(error.message==='SPARK_SECONDARY_LOCAL_REVIEW_REQUIRED'&&isCurrentAuthEpoch(user,expectedEpoch))
+            if(error.message==='SPARK_SECONDARY_LOCAL_REVIEW_REQUIRED'&&isCurrentAuthEpoch(user,expectedEpoch)){
+              window.CLICK360_DEVICE_READONLY_SUPPORT?.attachStartup({localReviewCode:error.localReviewCode,
+                isCurrent:()=>ACTIVE_CONTEXT===context&&isCurrentAuthEpoch(user,expectedEpoch)
+                  &&activeIdentityIsValid(user)&&ACCESS_UI_STATE===ACCESS_UI_STATES.RECOVERABLE_ERROR
+                  &&!AUTH_APPROVED&&!PULL_COMPLETE});
               offerProtectedCatalog(user,expectedEpoch,error.localReviewCode);
+            }
             const waiting=new Set(['SPARK_BOOTSTRAP_SHADOW_VERIFIED_CUTOVER_DISABLED','SPARK_RUNTIME_ADMIN_APPROVAL_REQUIRED',
               'SPARK_LOCAL_HANDOFF_APPROVAL_MISMATCH','SPARK_ACTIVATION_ADMIN_APPROVAL_CHANGED']);
             if(user.uid===ACTIVE_CONTEXT?.ownerUid&&waiting.has(String(error.code||error.message))

@@ -20,6 +20,192 @@
       throw Error('OWNER_SESSION_REQUIRED');
     return user.uid;
   }
+  const startupSources=new Set(['remote_applied','cloud_confirmed','local_snapshot','local_change',
+    'initial_tenant_snapshot','capacity_recovery','indexeddb_recovery','spark_operational_candidate']);
+  const startupReviewCodes=new Set(['LOCAL_RECORD_UNVERIFIED','CAPACITY_PENDING','LOCAL_OPERATIONS_PENDING',
+    'SOURCE_DEVICE_UNVERIFIED','LOCAL_SNAPSHOT_DIFFERS','BROWSER_CACHE_UNVERIFIED','BROWSER_SNAPSHOT_DIFFERS']);
+  const kindOf=value=>value===null?'null':Array.isArray(value)?'array':typeof value;
+  const typeOf=(value,key)=>!value||!Object.hasOwn(value,key)?'absent'
+    :kindOf(value[key]);
+  const counter=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+  const release=value=>typeof value==='string'&&/^[a-f0-9]{12,40}$/.test(value)?value:null;
+
+  async function legacyMetadata(record,hash){
+    const fields=['source','schemaVersion','revision','baseRevision','deviceRevision','pendingRemoteSync',
+      'cloudCapacityBlocked','pendingOperations','operationId','payloadHash','materialHash'];
+    return {
+      types:Object.fromEntries(fields.map(key=>[key,typeOf(record,key)])),
+      source:startupSources.has(record?.source)?record.source:typeOf(record,'source')==='absent'?null:'other',
+      schemaVersion:counter(record?.schemaVersion),revision:counter(record?.revision),baseRevision:counter(record?.baseRevision),
+      pendingRemoteSync:typeof record?.pendingRemoteSync==='boolean'?record.pendingRemoteSync:null,
+      cloudCapacityBlocked:typeof record?.cloudCapacityBlocked==='boolean'?record.cloudCapacityBlocked:null,
+      pendingReferenceCount:Array.isArray(record?.pendingOperations)?record.pendingOperations.length:null,
+      hasPendingTimestamp:Number.isFinite(record?.pendingCreatedAtMs)&&record.pendingCreatedAtMs>0,
+      hasOperationId:typeof record?.operationId==='string'&&record.operationId.length>0,
+      // Legacy "hash" fields can contain serialized business data. Fingerprint
+      // their exact bytes without exporting the values as stored.
+      receiptPayloadFingerprint:record?.payloadHash&&typeof record.payloadHash==='string'?await hash(record.payloadHash):null,
+      receiptMaterialFingerprint:record?.materialHash&&typeof record.materialHash==='string'?await hash(record.materialHash):null
+    };
+  }
+
+  async function readExistingSnapshot(id){
+    // A diagnostic must not use the normal storage accessor, which requests
+    // a schema version and can create the database when the partition is new.
+    const db=await new Promise((resolve,reject)=>{
+      const req=root.indexedDB.open('CLICK360_V16_DB');
+      let absent=false,blocked=false;
+      req.onupgradeneeded=()=>{absent=true;req.transaction.abort();};
+      req.onerror=()=>absent&&!blocked?resolve(null):reject(Error('SNAPSHOT_READ_OPEN_FAILED'));
+      req.onblocked=()=>{blocked=true;reject(Error('SNAPSHOT_READ_OPEN_BLOCKED'));};
+      req.onsuccess=()=>{if(blocked)req.result.close();else resolve(req.result);};
+    });
+    if(!db)return {database:'absent',record:null};
+    db.onversionchange=()=>db.close();
+    try{
+      if(db.version!==1||!db.objectStoreNames.contains('tenantSnapshots'))return {database:'unsupported',record:null};
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('tenantSnapshots','readonly');
+        const read=tx.objectStore('tenantSnapshots').get(id);
+        tx.oncomplete=()=>resolve({database:'existing',record:read.result??null});
+        tx.onabort=()=>reject(Error('SNAPSHOT_READ_FAILED'));
+      });
+    }finally{db.close();}
+  }
+
+  async function inspectStartup({localReviewCode,isCurrent=()=>true}={}){
+    const auth=root.click360Auth?.currentUser,context=root.click360TenantContext,owner=sessionScope();
+    const diagnostic=root.click360StartupDiagnostic;
+    function requireCurrent(){
+      if(!isCurrent()||root.click360Auth?.currentUser!==auth||root.click360TenantContext!==context
+        ||root.click360StartupDiagnostic!==diagnostic||context?.authUid!==owner||context?.ownerId!==owner
+        ||sessionScope()!==owner||diagnostic?.phase!=='FAILED'
+        ||diagnostic.errorCode!=='STARTUP_VERIFY_LOCAL_HANDOFF_SPARK_SECONDARY_LOCAL_REVIEW_REQUIRED')
+        throw Error('STARTUP_REVIEW_CONTEXT_REQUIRED');
+    }
+    requireCurrent();
+    const build=release(root.CLICK360_RELEASE_ASSETS?.['app.js']);
+    const hash=root.CLICK360_SPARK_MIGRATION?.hash;
+    if(!build||typeof hash!=='function'||!root.CLICK360_P0A_JOURNAL||root.click360IsMixedBuild?.()!==false)
+      throw Error('STARTUP_REVIEW_BUILD_UNVERIFIED');
+    const hashIfPossible=async value=>{try{return await hash(value);}catch{return null;}};
+    const id=`${owner}:${context.tenantKey}`;
+    const report={version:1,observedAt:new Date().toISOString(),readOnly:true,networkRequests:0,
+      build,workerBuild:release(root.click360ServiceWorkerRelease?.buildSha),
+      standalone:root.navigator?.standalone===true||root.matchMedia?.('(display-mode: standalone)')?.matches===true,
+      startupCode:diagnostic.errorCode,reviewCode:startupReviewCodes.has(localReviewCode)?localReviewCode:null,
+      ownerFingerprint:await hash(owner),remoteLedgerChecked:false};
+    try{
+      const {database,record}=await readExistingSnapshot(id);
+      const matches=record!==null&&record.authUid===owner&&record.ownerId===owner
+        &&record.businessId===context.businessId&&record.tenantKey===context.tenantKey&&record.schemaVersion===10;
+      const snapshotType=typeOf(record,'snapshot');
+      const blockedPredicates=matches?[
+        ...(!record.snapshot?['SNAPSHOT_MISSING']:[]),
+        ...(record.source==='spark_operational_candidate'?['ALREADY_MODULAR']:[]),
+        ...(record.cloudCapacityBlocked!==false?['CAPACITY_NOT_EXPLICITLY_FALSE']:[]),
+        ...(!Array.isArray(record.pendingOperations)?['PENDING_REFERENCES_NOT_AN_ARRAY']
+          :record.pendingOperations.length?['PENDING_REFERENCES_PRESENT']:[])
+      ]:null;
+      report.indexedDb={database,recordPresent:record!==null,acceptedRecordIdentity:matches,snapshotType,blockedPredicates,
+        ...(matches?{...await legacyMetadata(record,hash),snapshotHash:record.snapshot?await hashIfPossible(record.snapshot):null,
+          deviceRevisionFingerprint:typeof record.deviceRevision==='string'&&record.deviceRevision?await hash(record.deviceRevision):null,
+          metadataHash:await hashIfPossible(Object.fromEntries(Object.entries(record).filter(([key])=>key!=='snapshot')))}:{})};
+    }catch(error){
+      const supported=['SNAPSHOT_READ_OPEN_FAILED','SNAPSHOT_READ_OPEN_BLOCKED','SNAPSHOT_READ_FAILED'];
+      report.indexedDb={error:supported.includes(error.message)?error.message:'SNAPSHOT_READ_UNAVAILABLE'};
+    }
+    try{
+      const storage=root.localStorage;
+      const describe=async key=>{
+        const raw=storage.getItem(key);
+        if(raw===null)return {type:'absent'};
+        let body;
+        try{body=JSON.parse(raw);}catch{return {type:'invalid_json'};}
+        if(!body||Object.getPrototypeOf(body)!==Object.prototype)return {type:'invalid_record'};
+        return {type:'object',snapshotHash:await hashIfPossible(body),
+          tenantMatches:body.identity?.tenantKey===context.tenantKey};
+      };
+      const raw=storage.getItem(`CLICK360:V16:CACHEMETA:${id}`);
+      let meta;
+      try{meta=JSON.parse(raw);}catch{}
+      report.browserCache={
+        primary:await describe(`CLICK360:V16:STATE:${id}`),older:await describe(`CLICK360_STATE:${context.tenantKey}`),
+        metadataType:raw===null?'absent':meta===undefined?'invalid_json':kindOf(meta),
+        ...(meta&&Object.getPrototypeOf(meta)===Object.prototype
+          ?{metadata:{...await legacyMetadata(meta,hash),tenantMatches:meta.tenantKey===context.tenantKey}}:{}),
+        corruptMarker:storage.getItem(`CLICK360_TENANT:${context.tenantKey}:CORRUPT`)!==null,
+        syncConflictMarker:storage.getItem(`CLICK360_TENANT:${context.tenantKey}:SYNC_CONFLICT`)!==null,
+        pendingProfile:storage.getItem(`CLICK360:V16:PROFILE_PENDING:${owner}`)!==null
+          ||storage.getItem(`CLICK360_PROFILE_PENDING:${owner}`)!==null
+      };
+    }catch{report.browserCache={error:'BROWSER_STORAGE_READ_UNAVAILABLE'};}
+    let journal;
+    try{
+      requireCurrent();
+      const inventory=await root.indexedDB.databases?.();
+      const database=inventory?.find(entry=>entry.name==='click360-modular-outbox-v1');
+      journal=await root.CLICK360_P0A_JOURNAL.open();
+      const {rows,enumerationComplete}=await journal.captureOwner(owner);
+      const count={queued:0,inflight:0,unknown:0,confirmed:0,unrecognized:0,projectionPending:0,payloadHashErrors:0};
+      for(const row of rows){
+        if(['queued','inflight','unknown','confirmed'].includes(row.state))count[row.state]++;
+        else count.unrecognized++;
+        if(row.state==='confirmed'&&row.projectionState!=='complete')count.projectionPending++;
+        const digest=await hashIfPossible(row.payload);
+        if(!digest||digest!==row.payloadHash)count.payloadHashErrors++;
+      }
+      report.journal={enumerationComplete,scope:'current_owner_all_businesses_and_actors',
+        database:!inventory?'unknown':database?'existing':'absent_at_inventory',version:counter(database?.version),
+        recordCount:rows.length,...count,fingerprint:await hashIfPossible(rows)};
+    }catch{report.journal={enumerationComplete:false,error:'OWNER_JOURNAL_READ_UNAVAILABLE'};}
+    finally{journal?.close();}
+    requireCurrent();
+    return report;
+  }
+
+  function attachStartup({localReviewCode,isCurrent}){
+    const anchor=root.document.getElementById('c360-startup-support');
+    if(!anchor)return;
+    root.document.getElementById('c360-startup-local-review')?.remove();
+    const panel=root.document.createElement('details');
+    panel.id='c360-startup-local-review';
+    const summary=root.document.createElement('summary');
+    summary.textContent='Diagnóstico de esta copia local';
+    const check=root.document.createElement('button');
+    check.type='button';check.className='c360-change-button';
+    check.textContent='Comprobar copia local (solo lectura)';
+    const status=root.document.createElement('p');
+    status.setAttribute('role','status');
+    const output=root.document.createElement('textarea');
+    output.readOnly=true;output.rows=8;output.hidden=true;output.style.width='100%';
+    output.setAttribute('aria-label','Resultado técnico para soporte');
+    const copy=root.document.createElement('button');
+    copy.type='button';copy.className='c360-change-button';copy.hidden=true;
+    copy.textContent='Copiar diagnóstico para soporte';
+    const diagnostic=root.click360StartupDiagnostic;
+    const current=()=>panel.isConnected&&isCurrent()&&root.click360StartupDiagnostic===diagnostic;
+    check.onclick=async()=>{
+      if(!current())return;
+      check.disabled=true;copy.hidden=true;output.hidden=true;output.value='';
+      status.textContent='Leyendo esta copia local…';
+      try{
+        const report=await inspectStartup({localReviewCode,isCurrent:current});
+        if(!current())return;
+        output.value=JSON.stringify(report,null,2);output.hidden=false;copy.hidden=false;
+        status.textContent='Comparte el resultado únicamente con soporte.';
+      }catch{if(current())status.textContent='El diagnóstico local no está disponible en esta sesión.';}
+      finally{check.disabled=false;}
+    };
+    copy.onclick=async()=>{
+      if(!current()||!output.value)return;
+      try{await root.navigator.clipboard.writeText(output.value);
+        if(current())status.textContent='Diagnóstico copiado.';}
+      catch{if(current()){output.focus();output.select();status.textContent='Copia el texto seleccionado.';}}
+    };
+    panel.append(summary,check,status,output,copy);
+    anchor.insertAdjacentElement('afterend',panel);
+  }
   async function inspect(){
 
     const w = root;
@@ -214,7 +400,7 @@
     panel.append(heading,description,button,message,details,copy);
     parent.insertAdjacentElement('afterend',panel);
   }
-  root.CLICK360_DEVICE_READONLY_SUPPORT=Object.freeze({inspect});
+  root.CLICK360_DEVICE_READONLY_SUPPORT=Object.freeze({inspect,inspectStartup,attachStartup});
   async function handleClick(event){
     const id=event.target&&event.target.id;
     if(id===COPY_ID){

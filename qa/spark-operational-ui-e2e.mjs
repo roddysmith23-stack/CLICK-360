@@ -80,6 +80,20 @@ async function certifyProtectedCatalog({browser,label,env,uid,otherBusiness,prod
       {email:emulatorOwnerEmail,password:emulatorPassword});
     await page.waitForFunction(()=>window.click360StartupDiagnostic?.phase==='FAILED');
     strictAssert.match(await page.locator('#c360-startup-support').innerText(),/STARTUP_VERIFY_LOCAL_HANDOFF_SPARK_SECONDARY_LOCAL_REVIEW_REQUIRED/);
+    await page.getByText('Diagnóstico de esta copia local',{exact:true}).click();
+    await context.setOffline(true);
+    await page.getByRole('button',{name:'Comprobar copia local (solo lectura)'}).click();
+    const output=page.getByRole('textbox',{name:'Resultado técnico para soporte'});
+    await output.waitFor({state:'visible'});
+    const rawReport=await output.inputValue(),report=JSON.parse(rawReport);
+    strictAssert.equal(report.reviewCode,'LOCAL_SNAPSHOT_DIFFERS');
+    strictAssert.equal(report.indexedDb.pendingRemoteSync,true);
+    strictAssert.deepEqual(report.indexedDb.blockedPredicates,[]);
+    strictAssert.equal(report.journal.enumerationComplete,true);
+    strictAssert.equal(report.remoteLedgerChecked,false);
+    strictAssert.equal(report.networkRequests,0);
+    strictAssert.ok(!rawReport.includes(uid)&&!rawReport.includes(productId)&&!rawReport.includes(emulatorOwnerEmail));
+    await context.setOffline(false);
     await page.evaluate(()=>{
       window.QA_PROTECTED_PRINT_CALLS=0;
       window.print=()=>{window.QA_PROTECTED_PRINT_CALLS++;};
@@ -110,6 +124,7 @@ async function certifyProtectedCatalog({browser,label,env,uid,otherBusiness,prod
     strictAssert.deepEqual(after,{...localBefore,writer:false,canMutate:false,phase:'BLOCKED'},'Consulting and printing preserve the blocked device snapshot byte-for-byte');
     strictAssert.deepEqual(await readCommercialState(),before,'No protected catalog read or print can change commerce');
     await page.evaluate(()=>click360Auth.signOut());
+    await page.locator('#c360-startup-local-review').waitFor({state:'detached'});
     await page.locator('#c360-catalog-product').waitFor({state:'detached'});
     await page.locator('#c360-protected-catalog').waitFor({state:'hidden'});
     strictAssert.deepEqual(errors,[]);
