@@ -30,13 +30,14 @@ function assert(condition, message) { if (!condition) throw new Error(message); 
 async function run(name, browserType) {
   const browser = await browserType.launch();
   try {
-    for (const viewport of [{ width: 360, height: 740 }, { width: 1440, height: 900 }]) {
-      const page = await browser.newPage({ viewport });
+    for (const viewport of [{ width: 360, height: 740 }, { width: 1440, height: 900 }, { width: 320, height: 568 }, { width: 844, height: 390 }, { width: 820, height: 1180 }]) {
+      const page = await browser.newPage({ viewport: { width:1366, height:768 } });
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
       await page.goto(url, { waitUntil: 'networkidle' });
       await page.waitForFunction(() => document.documentElement.dataset.ready === 'true', { timeout: 15000 });
       await page.waitForSelector('#ulcFitScreen', { state: 'visible', timeout: 10000 });
+      await page.setViewportSize(viewport);
 
       const zoomLabel = await page.$eval('#ulcFitScreen', (el) => el.textContent.trim());
       assert(zoomLabel === 'Ajustar a pantalla', `[${name}/${viewport.width}] the fit-to-screen button must be labeled exactly "Ajustar a pantalla", got "${zoomLabel}"`);
@@ -60,10 +61,17 @@ async function run(name, browserType) {
         const stage = document.getElementById('ulcStage');
         const v = viewport.getBoundingClientRect();
         const s = stage.getBoundingClientRect();
-        return { viewportWidth: v.width, viewportHeight: v.height, stageWidth: s.width, stageHeight: s.height, scrollWidth: viewport.scrollWidth, clientWidth: viewport.clientWidth };
+        const workspace = document.querySelector('.ulcWorkspace').getBoundingClientRect();
+        return {
+          viewportWidth: v.width, viewportHeight: v.height, stageWidth: s.width, stageHeight: s.height,
+          visible: s.left >= v.left - 1 && s.right <= v.right + 1 && s.top >= v.top - 1
+            && s.bottom <= Math.min(v.bottom, workspace.bottom) + 1
+        };
       });
       assert(geometry.stageWidth <= geometry.viewportWidth + 4, `[${name}/${viewport.width}] after fit-to-screen the stage width (${geometry.stageWidth}) must fit within the viewport width (${geometry.viewportWidth})`);
       assert(geometry.stageHeight <= geometry.viewportHeight + 4, `[${name}/${viewport.width}] after fit-to-screen the stage height (${geometry.stageHeight}) must fit within the viewport height (${geometry.viewportHeight})`);
+
+      assert(geometry.visible && geometry.stageHeight >= 48, `[${name}/${viewport.width}×${viewport.height}] the full label must be visible with a usable zoom: ${JSON.stringify(geometry)}`);
 
       if (pageErrors.length) throw new Error(`[${name}/${viewport.width}] unexpected page errors: ${JSON.stringify(pageErrors)}`);
       await page.close();

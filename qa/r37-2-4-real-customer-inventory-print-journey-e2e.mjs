@@ -519,7 +519,7 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
   await page.evaluate(() => {
     window.qaPrintCaptures = [];
     window.print = () => {
-      const pages = [...document.querySelectorAll('.labelPrintPage')];
+      const pages = [...document.querySelectorAll('#click360PrintPortal .labelPrintPage')];
       window.qaPrintCaptures.push(pages.map(element => ({ width:element.style.width, height:element.style.height })));
       window.dispatchEvent(new Event('afterprint'));
     };
