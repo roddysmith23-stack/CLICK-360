@@ -243,6 +243,8 @@ try{
         const historical=await CLICK360_V16_STORAGE.getSnapshot(context);
         if(['deviceRevision','cloudCapacityBlocked','pendingOperations'].some(k=>Object.hasOwn(historical,k)))
           throw Error('HISTORICAL_WRITER_MUST_NOT_INVENT_FIELDS');
+        const recovery=await CLICK360_SPARK_RECOVERY.open({ownerUid:context.ownerUid,resolveUser:()=>({uid:context.ownerUid})});
+        try{await recovery.deviceIdentity();}finally{recovery.close();}
         window.QA_OLDER_DEVICE_RECORD=historical;
       },stateDocument(uid,2,data).payload);
     }

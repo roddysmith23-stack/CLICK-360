@@ -184,7 +184,7 @@
         if(root.document&&root.CLICK360_RELEASE_ASSETS?.['p0a-journal-reader.js']!==buildSha)
           throw Error('SPARK_MIGRATION_MIXED_BUILD_STOP');
         if(!secondaryDevice||typeof control.sourceDeviceId!=='string'||!control.sourceDeviceId
-          ||secondaryDevice===control.sourceDeviceId)secondaryReview('SOURCE_DEVICE_UNVERIFIED');
+          ||secondaryDevice===control.sourceDeviceId||deviceId===control.sourceDeviceId)secondaryReview('SOURCE_DEVICE_UNVERIFIED');
         cacheOptions={historicalReceipt:true};
         secondaryCache=readSecondaryCache(cacheOptions);
         await proveHistoricalReceipt(local,secondaryCache,frozen,control,authorization,cutover);
@@ -296,12 +296,18 @@
             // this browser. On a fresh Windows/Android browser the record may
             // not exist yet; treating that absence as the source iPhone caused
             // every clean secondary snapshot to fall through to PIN_REQUIRED.
-            const currentDevice=await recovery.deviceIdentity();context();
+            const secondaryLocal=await readLocal();context();
+            const historical=historicalReceipt(secondaryLocal);
+            // A missing recovery identity on an old installation is not
+            // evidence that it is a secondary device. Reuse its durable
+            // identity established by the earlier authenticated review.
+            const currentDevice=historical?await recovery.readDeviceIdentity():await recovery.deviceIdentity();context();
+            if(historical&&!currentDevice)secondaryReview('SOURCE_DEVICE_UNVERIFIED');
             if(currentDevice?.durable!==true||currentDevice.ownerUid!==ownerUid
               ||typeof currentDevice.deviceId!=='string'||!currentDevice.deviceId)
               throw Error('SPARK_LOCAL_HANDOFF_DEVICE_IDENTITY_REQUIRED');
             const previous=currentDevice.deviceId===control.sourceDeviceId
-              ?null:await verifyServerMirror(control,controlRef,await readLocal(),{
+              ?null:await verifyServerMirror(control,controlRef,secondaryLocal,{
                 preserveSecondary:true,secondaryDevice:currentDevice.deviceId,authorization,cutover});
             if(previous)return previous;
             if(currentDevice.deviceId!==control.sourceDeviceId)secondaryReview('LOCAL_RECORD_UNVERIFIED');
