@@ -1866,7 +1866,7 @@ function parseMoney(value) {
       return raw===null||matches(JSON.parse(raw));
     });
   };
-  window.click360ReadSecondaryLegacyCache=function({allowUnconfirmedReceipt=false}={}){
+  window.click360ReadSecondaryLegacyCache=function({allowUnconfirmedReceipt=false,historicalReceipt=false}={}){
     const context=activeTenantContext;
     if(!context||context.authUid!==context.ownerId)return null;
     const primary=localStorage.getItem(stateStorageKey());
@@ -1887,6 +1887,26 @@ function parseMoney(value) {
       let data;
       try{data=JSON.parse(raw);}catch{return null;}
       if(!tenantRuntime?.validBusinessPayload({identity:data?.identity,data},context))return null;
+    }
+    if(historicalReceipt){
+      const tenantPrefix=`CLICK360_TENANT:${context.tenantKey}:`;
+      if(['CORRUPT','SYNC_CONFLICT','LEGACY_MIGRATION_REQUIRED'].some(key=>localStorage.getItem(tenantPrefix+key)!==null)
+        ||localStorage.getItem(pendingProfileKey(context.authUid))!==null
+        ||localStorage.getItem(LEGACY_PROFILE_PENDING_PREFIX+context.authUid)!==null
+        ||(Object.hasOwn(meta||{},'cloudCapacityBlocked')&&meta.cloudCapacityBlocked!==false)
+        ||(Object.hasOwn(meta||{},'pendingOperations')&&(!Array.isArray(meta.pendingOperations)||meta.pendingOperations.length)))
+        return null;
+      const prefix=`owner:${context.ownerId}:business:`;
+      const knownKeys=[stateStorageKey(),legacyStateStorageKey(context),cacheMetaKey(context)];
+      const prefixes=[STATE_PREFIX+context.authUid+':'+prefix,LEGACY_STATE_PREFIX+prefix,CACHE_META_PREFIX+context.authUid+':'+prefix];
+      for(let i=0;i<localStorage.length;i++){
+        const key=localStorage.key(i);
+        if(key&&prefixes.some(prefix=>key.startsWith(prefix))&&!knownKeys.includes(key))return null;
+      }
+      // Retain the raw confirmation witnesses alongside the original caches.
+      const witnesses=Object.fromEntries(['REMOTE_REVISION','LAST_APPLIED_REMOTE_HASH','LAST_APPLIED_REMOTE_MATERIAL_HASH']
+        .map(key=>[key,localStorage.getItem(tenantPrefix+key)]));
+      return {primary,older,metadata,witnesses};
     }
     return {primary,older,metadata};
   };
@@ -1914,7 +1934,7 @@ function parseMoney(value) {
     // server pages for the new business are still being fetched.
     const saved=await queueIndexedSnapshot(candidate,{
       source:'spark_operational_candidate',deviceRevision:uid('spark-business'),
-      expectedDeviceRevision:indexedTenantCacheMeta?.deviceRevision||'',
+      expectedDeviceRevision:verifiedLocalHandoff?verifiedLocalHandoff.deviceRevision:indexedTenantCacheMeta?.deviceRevision||'',
       ...(verifiedLocalHandoff?{verifiedLocalHandoff}:{}),
       pendingRemoteSync:indexedTenantCacheMeta?.pendingRemoteSync===true,cloudCapacityBlocked:false
     });

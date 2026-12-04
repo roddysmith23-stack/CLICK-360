@@ -4,13 +4,18 @@
   // claim, confirmation or replay. An absent journal is not created.
   async function open(){
     if(!root.indexedDB)throw Error('P0A_DURABLE_JOURNAL_UNAVAILABLE');
-    const existing=()=>new Promise((resolve,reject)=>{
-      const r=root.indexedDB.open('click360-modular-outbox-v1');let absent=false;
-      r.onupgradeneeded=()=>{absent=true;r.transaction.abort();};
-      r.onsuccess=()=>resolve(r.result);
-      r.onerror=()=>absent?resolve(null):reject(r.error);
-      r.onblocked=()=>reject(Error('P0A_JOURNAL_BLOCKED'));
-    });
+    const databaseName='click360-modular-outbox-v1';
+    async function existing(){
+      if(typeof root.indexedDB.databases==='function'
+        &&!(await root.indexedDB.databases()).some(entry=>entry.name===databaseName))return null;
+      return new Promise((resolve,reject)=>{
+        const r=root.indexedDB.open(databaseName);let absent=false,blocked=false;
+        r.onupgradeneeded=()=>{absent=true;r.transaction.abort();};
+        r.onsuccess=()=>{if(blocked)r.result.close();else resolve(r.result);};
+        r.onerror=()=>absent?resolve(null):reject(r.error);
+        r.onblocked=()=>{blocked=true;reject(Error('P0A_JOURNAL_BLOCKED'));};
+      });
+    }
     let db=await existing();
     if(db)db.onversionchange=()=>db.close();
     async function captureOwner(ownerUid){

@@ -107,13 +107,28 @@
             return;
           }
           if(verifiedPromotion&&promotion.archive){
-            try{
-              if(!promotion.cacheUnchanged())throw Error('INDEXEDDB_HANDOFF_ARCHIVE_SOURCE_CHANGED');
-            }catch(error){failure=error;transaction.abort();return;}
-            // Archive and replace in a single transaction. Quota, abort or a
-            // concurrent edit leaves the previous record as the active copy.
-            store.add(promotion.archive);
-            record.legacyArchiveHash=promotion.archive.hash;
+            const install=()=>{
+              try{
+                if(!promotion.cacheUnchanged())throw Error('INDEXEDDB_HANDOFF_ARCHIVE_SOURCE_CHANGED');
+              }catch(error){failure=error;transaction.abort();return;}
+              // Archive and replace in a single transaction. Quota, abort or a
+              // concurrent edit leaves the previous record as the active copy.
+              store.add(promotion.archive);
+              record.legacyArchiveHash=promotion.archive.hash;
+              store.put(record);
+            };
+            if(promotion.historicalCloudReceiptVerified){
+              const prefix=`${context.authUid}:owner:${context.ownerId}:business:`;
+              const keys=store.getAllKeys(root.IDBKeyRange.bound(prefix,prefix+'\uffff'),2);
+              keys.onsuccess=()=>{
+                if(keys.result.length!==1||keys.result[0]!==id){
+                  failure=Error('INDEXEDDB_HANDOFF_OTHER_OWNER_PARTITION');
+                  transaction.abort();return;
+                }
+                install();
+              };
+            }else install();
+            return;
           }
           store.put(record);
         };
@@ -206,7 +221,8 @@
     }
     await proof.assertStable();
     if(user()?.uid!==context.ownerId)throw Error('INDEXEDDB_HANDOFF_ACTOR_CHANGED');
-    const receipt={};modularPromotions.set(receipt,{originalRecord:JSON.stringify(current),archive,cacheUnchanged:proof.cacheUnchanged});
+    const receipt={};modularPromotions.set(receipt,{originalRecord:JSON.stringify(current),archive,cacheUnchanged:proof.cacheUnchanged,
+      historicalCloudReceiptVerified:proof.historicalCloudReceiptVerified===true});
     try{return await putSnapshot(context,snapshot,{...metadata,modularPromotion:receipt});}
     finally{modularPromotions.delete(receipt);}
   }

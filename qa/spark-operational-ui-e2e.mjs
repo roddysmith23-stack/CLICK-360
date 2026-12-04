@@ -22,6 +22,10 @@ import {root,port,firestorePort,authPort,projectId,javaDirs,url,assert,createEmu
   accountAccess,writeEmulatorConfig} from './r38-emulator-support.mjs';
 assert(projectId==='demo-click360-spark-modular','Exact synthetic project required');
 const rules=readFileSync(path.join(root,'firestore.spark.rules'),'utf8');
+const historicalAssets=execFileSync('git',['show','7d74331^:v16-storage.js'],{cwd:root,encoding:'utf8'})
+  .replace('root.CLICK360_V16_STORAGE =','root.QA_HISTORICAL_STORAGE =');
+const historicalSync=execFileSync('git',['show','7d74331^:firebase-service.js'],{cwd:root,encoding:'utf8'});
+const historicalReceiptCode=historicalSync.slice(historicalSync.indexOf('function snapshotString('),historicalSync.indexOf('function currentPayloadHashes('));
 if(process.env.CLICK360_SPARK_UI_WORKER_ONLY==='1'&&process.env.CI==='true')throw Error('FOCUSED_DIAGNOSTIC_CANNOT_REPLACE_REQUIRED_CI');
 if(process.env.CLICK360_SPARK_UI_SHADOW_ONLY==='1'&&process.env.CI==='true')throw Error('FOCUSED_DIAGNOSTIC_CANNOT_REPLACE_REQUIRED_CI');
 const catalogOnly=process.env.CLICK360_SPARK_UI_CATALOG_ONLY==='1';
@@ -188,7 +192,10 @@ try{
       identity:stateDocument(uid,1,data).payload.identity,remoteRevision:2});
     await seed(env,async db=>{
       for(const row of manifest.records)await setDoc(doc(db,row.path),row.content);
-      await setDoc(doc(db,`businesses/${uid}/metadata/storage`),{ownerUid:uid,schemaVersion:2,storageMode:'modular',phase:'MODULAR',semanticEquality:'PASS',sourceHash:manifest.sourceHash,reconstructedHash:manifest.sourceHash,remoteHash:manifest.sourceHash,remoteRevision:2,buildSha:'2875f6e7496f',sourceDeviceId:'original',businessIds:[uid,otherBusiness]});
+      const approval={ownerUid:uid,sourceHash:manifest.sourceHash,buildSha:'2875f6e7496f',businessIds:[uid,otherBusiness]};
+      await setDoc(doc(db,`businesses/${uid}/metadata/storage`),{...approval,schemaVersion:2,storageMode:'modular',phase:'MODULAR',recordVersion:5,semanticEquality:'PASS',reconstructedHash:manifest.sourceHash,remoteHash:manifest.sourceHash,remoteRevision:2,sourceDeviceId:'original'});
+      await setDoc(doc(db,`businesses/${uid}/storageApprovals/cutover`),approval);
+      await setDoc(doc(db,`businesses/${uid}/storageApprovals/runtimePreparation`),{...approval,captureHash:'f'.repeat(64),journalHash:'a'.repeat(64)});
       for(const [moduleName,id,extra]of [['metadata','runtime',{summaryVersion:1,openCashSessionId:''}]]){
         const flat={...extra,id,ownerUid:uid,businessId:uid,tenantKey:`owner:${uid}:business:${uid}`,storageSchemaVersion:2,module:moduleName,recordVersion:1};
         await setDoc(doc(db,`${base}/${moduleName}/${id}`),await globalThis.CLICK360_SPARK_RECORD_CODEC.pack(flat,{identity,moduleName,recordId:id}));
@@ -220,6 +227,25 @@ try{
       await CLICK360_V16_STORAGE.putWorkingDate(context,payload.data.businesses[1].id,'2026-09-03');
       if(stale||unconfirmed)window.QA_OLDER_DEVICE_RECORD=await CLICK360_V16_STORAGE.getSnapshot(context);
     },{payload:stateDocument(uid,2,data).payload,stale,unconfirmed});
+    async function seedHistoricalMirror(page){
+      await seedLegacyMirror(page,{});
+      await page.addScriptTag({content:historicalAssets});
+      await page.addScriptTag({content:`(() => {const safeJsonParse=JSON.parse;${historicalReceiptCode}
+        window.QA_HISTORICAL_MATERIAL=materialPayloadHash;})();`});
+      await page.evaluate(async payload=>{
+        const context={...payload.identity,authUid:payload.identity.ownerUid};
+        const record=await CLICK360_V16_STORAGE.getSnapshot(context);
+        const snapshot=record.snapshot;
+        const receipt={source:'cloud_confirmed',pendingRemoteSync:false,baseRevision:2,
+          operationId:'remote_hydrate',payloadHash:JSON.stringify(payload)};
+        await QA_HISTORICAL_STORAGE.putSnapshot(context,snapshot,{...receipt,revision:2,materialHash:QA_HISTORICAL_MATERIAL(payload)});
+        localStorage.setItem(`CLICK360:V16:CACHEMETA:${record.id}`,JSON.stringify({...receipt,tenantKey:context.tenantKey}));
+        const historical=await CLICK360_V16_STORAGE.getSnapshot(context);
+        if(['deviceRevision','cloudCapacityBlocked','pendingOperations'].some(k=>Object.hasOwn(historical,k)))
+          throw Error('HISTORICAL_WRITER_MUST_NOT_INVENT_FIELDS');
+        window.QA_OLDER_DEVICE_RECORD=historical;
+      },stateDocument(uid,2,data).payload);
+    }
     await certifyProtectedCatalog({browser,label,env,uid,otherBusiness,productId:data.products[0].id,seedLegacyMirror});
     if(catalogOnly){results.push({browser:label,protectedCatalog:true,commercialWrites:0});continue;}
     device=await openSignedIn(browser,{width:390,height:844},undefined,{beforeSignIn:page=>seedLegacyMirror(page,{stale:true})});
@@ -669,7 +695,7 @@ try{
     await restarted.evaluate(()=>{location.hash='#cash';});
     await restarted.locator('#closeDayBtn').waitFor({state:'visible'});
     assert(JSON.stringify(await readCloud(env,uid))===JSON.stringify(legacyBefore),'Restart cannot write legacy');
-    const secondDevice=await openSignedIn(browser,{width:1280,height:800},undefined,{beforeSignIn:page=>seedLegacyMirror(page,{unconfirmed:true})});
+    const secondDevice=await openSignedIn(browser,{width:1280,height:800},undefined,{beforeSignIn:seedHistoricalMirror});
     try{
       const observed=await secondDevice.page.evaluate(()=>{
         const state=click360GetTenantState();

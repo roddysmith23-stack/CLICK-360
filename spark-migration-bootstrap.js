@@ -27,7 +27,8 @@
     await preparationAuthorities.get(token).verify(options);assertPreparationAuthority(token,scope,options);
   }
   function create({db,firebase,projectId,ownerUid,actorUid,deviceId,buildSha,
-    resolveUser,resolveContext,readLocal,matchesLegacyCache,readSecondaryCache,leaseHeld,onProgress=()=>{},awaitStage=(_stage,run)=>run(),productionRecoveryOnly=false}){
+    resolveUser,resolveContext,readLocal,matchesLegacyCache,readSecondaryCache,legacyMaterialReceipt,
+    leaseHeld,onProgress=()=>{},awaitStage=(_stage,run)=>run(),productionRecoveryOnly=false}){
     if((!['demo-click360-spark-modular','click360-staging-7620168025','click-360'].includes(projectId))
       ||db.app?.options?.projectId!==projectId)throw Error('SPARK_MIGRATION_BOOTSTRAP_NONPRODUCTION_ONLY');
     const api=root.CLICK360_SPARK_MIGRATION;
@@ -96,15 +97,75 @@
       throw Object.assign(Error('SPARK_SECONDARY_LOCAL_REVIEW_REQUIRED'),{localReviewCode});
     }
 
-    async function verifyServerMirror(control,controlRef,local,{preserveSecondary=false}={}){
+    // The v10 writer before 7d74331 saved these confirmations with serialized
+    // receipts, clipped to 128 characters in IDB and complete in CACHEMETA.
+    // Missing modern fields only select a proof path, never establish safety.
+    function historicalReceipt(record){
+      const c=resolveContext();
+      return record?.schemaVersion===10&&record.source==='cloud_confirmed'&&record.pendingRemoteSync===false
+        &&record.pendingCreatedAtMs===0&&Number.isSafeInteger(record.revision)&&record.revision>0
+        &&record.revision===record.baseRevision&&record.snapshot
+        &&['cloudCapacityBlocked','pendingOperations','deviceRevision'].every(key=>!Object.hasOwn(record,key))
+        &&typeof record.operationId==='string'&&record.operationId.length>0&&record.operationId.length<=96
+        &&['payloadHash','materialHash'].every(key=>typeof record[key]==='string'&&record[key].length>0&&record[key].length<=128)
+        &&c?.businessId===ownerUid&&record.id===`${ownerUid}:${c.tenantKey}`&&record.authUid===ownerUid
+        &&record.ownerId===ownerUid&&record.businessId===c.businessId&&record.tenantKey===c.tenantKey;
+    }
+
+    async function proveHistoricalReceipt(local,cache,frozen,control,authorization,cutover){
+      const same=(a,b)=>api.canonicalJson(a)===api.canonicalJson(b);
+      const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+      const legacy=frozen.payload,c=resolveContext(),identity=legacy.identity;
+      if(control.recordVersion!==5||control.remoteRevision!==local.revision
+        ||!hash(control.remoteHash)||!hash(control.sourceHash)||frozen.schemaVersion!==10
+        ||frozen.ownerUid!==ownerUid||frozen.ownerId!==ownerUid||frozen.businessId!==c.businessId
+        ||frozen.tenantKey!==c.tenantKey||legacy.schemaVersion!==10||identity?.schemaVersion!==10
+        ||identity.ownerUid!==ownerUid||identity.ownerId!==ownerUid
+        ||identity.businessId!==c.businessId||identity.tenantKey!==c.tenantKey
+        ||!cutover||!same(cutover,{ownerUid,sourceHash:control.sourceHash,buildSha:control.buildSha,businessIds:control.businessIds})
+        ||authorization?.ownerUid!==ownerUid||authorization.sourceHash!==control.sourceHash
+        ||authorization.buildSha!==control.buildSha||!hash(authorization.captureHash)||!hash(authorization.journalHash)
+        ||!Array.isArray(authorization.businessIds)||!same(authorization.businessIds,control.businessIds))
+        secondaryReview('HISTORICAL_SERVER_RECEIPT_UNVERIFIED');
+      if(!cache||typeof cache.primary!=='string'||typeof cache.metadata!=='string'
+        ||typeof matchesLegacyCache!=='function'||typeof legacyMaterialReceipt!=='function')
+        secondaryReview('BROWSER_CACHE_UNVERIFIED');
+      const receipt=JSON.parse(cache.metadata);
+      if(receipt.source!==local.source||receipt.tenantKey!==local.tenantKey
+        ||receipt.pendingRemoteSync!==false||receipt.baseRevision!==local.revision
+        ||(Object.hasOwn(receipt,'revision')&&receipt.revision!==local.revision)
+        ||(Object.hasOwn(receipt,'pendingCreatedAtMs')&&receipt.pendingCreatedAtMs!==0)
+        ||typeof receipt.operationId!=='string'||receipt.operationId.slice(0,96)!==local.operationId
+        ||typeof receipt.payloadHash!=='string'||receipt.payloadHash.slice(0,128)!==local.payloadHash)
+        secondaryReview('HISTORICAL_BROWSER_RECEIPT_UNVERIFIED');
+      const parse=value=>{try{return JSON.parse(value);}catch{return null;}};
+      const completeReceipt=parse(receipt.payloadHash);
+      const material=completeReceipt&&legacyMaterialReceipt(completeReceipt);
+      if(!completeReceipt||!same(completeReceipt,legacy)
+        ||material.slice(0,128)!==local.materialHash
+        ||(Object.hasOwn(receipt,'materialHash')&&receipt.materialHash!==material)
+        ||(cache.witnesses?.REMOTE_REVISION!=null&&cache.witnesses.REMOTE_REVISION!==String(local.revision))
+        ||(cache.witnesses?.LAST_APPLIED_REMOTE_MATERIAL_HASH!=null&&cache.witnesses.LAST_APPLIED_REMOTE_MATERIAL_HASH!==material))
+        secondaryReview('HISTORICAL_BROWSER_RECEIPT_UNVERIFIED');
+      // Compare the full normalized retail data, including legacy ledger
+      // entries when present. Never compare an old cache to today's live stock.
+      if(!matchesLegacyCache(local,legacy,{snapshotOnly:true}))secondaryReview('LOCAL_SNAPSHOT_DIFFERS');
+      for(const raw of [cache.primary,cache.older]){
+        if(raw!==null&&!matchesLegacyCache({snapshot:parse(raw)},legacy,{snapshotOnly:true}))
+          secondaryReview('BROWSER_SNAPSHOT_DIFFERS');
+      }
+    }
+
+    async function verifyServerMirror(control,controlRef,local,{preserveSecondary=false,secondaryDevice,authorization,cutover}={}){
       // Post-cutover only. Exact mirrors can be replaced; older clean
       // device copies must be archived before the modular writer starts.
-      if(preserveSecondary&&!legacyCacheWithoutOutbox(local)){
+      const historical=preserveSecondary&&historicalReceipt(local);
+      if(preserveSecondary&&!historical&&!legacyCacheWithoutOutbox(local)){
         if(local?.cloudCapacityBlocked===true)secondaryReview('CAPACITY_PENDING');
         if(Array.isArray(local?.pendingOperations)&&local.pendingOperations.length)secondaryReview('LOCAL_OPERATIONS_PENDING');
         secondaryReview('LOCAL_RECORD_UNVERIFIED');
       }
-      if(!legacyCacheWithoutOutbox(local)||(preserveSecondary?typeof readSecondaryCache!=='function'
+      if((!historical&&!legacyCacheWithoutOutbox(local))||(preserveSecondary?typeof readSecondaryCache!=='function'
         :!cleanLegacyCache(local)||typeof matchesLegacyCache!=='function'))return null;
       // A historic sync receipt is device evidence. Keep all its bytes even
       // if the frozen cloud snapshot no longer matches that older revision.
@@ -119,7 +180,15 @@
       const controlJson=api.canonicalJson(JSON.parse(JSON.stringify(control)));
       if(!preserveSecondary&&!matchesLegacyCache(local,legacy))return null;
       const snapshotHash=await api.hash(local.snapshot);
-      if(preserveSecondary&&!secondaryCache){
+      if(historical){
+        if(root.document&&root.CLICK360_RELEASE_ASSETS?.['p0a-journal-reader.js']!==buildSha)
+          throw Error('SPARK_MIGRATION_MIXED_BUILD_STOP');
+        if(!secondaryDevice||typeof control.sourceDeviceId!=='string'||!control.sourceDeviceId
+          ||secondaryDevice===control.sourceDeviceId)secondaryReview('SOURCE_DEVICE_UNVERIFIED');
+        cacheOptions={historicalReceipt:true};
+        secondaryCache=readSecondaryCache(cacheOptions);
+        await proveHistoricalReceipt(local,secondaryCache,frozen,control,authorization,cutover);
+      }else if(preserveSecondary&&!secondaryCache){
         if(typeof control.sourceDeviceId!=='string'||!control.sourceDeviceId)secondaryReview('SOURCE_DEVICE_UNVERIFIED');
         // A lost legacy confirmation can leave the data intact but the receipt
         // stale. Compare with the server-bound source or the verified legacy
@@ -155,13 +224,13 @@
       async function assertStable(){
         context();
         const current=await readLocal();context();
-        if(!legacyCacheWithoutOutbox(current)||await api.hash(current.snapshot)!==snapshotHash
+        if(!(historical?historicalReceipt(current):legacyCacheWithoutOutbox(current))||await api.hash(current.snapshot)!==snapshotHash
           ||await api.hash(Object.fromEntries(Object.entries(current).filter(([key])=>key!=='snapshot')))!==metadataHash
           ||(preserveSecondary?!cacheUnchanged():!matchesLegacyCache(current,legacy)))
           throw Error('SPARK_LOCAL_HANDOFF_DEVICE_DRIFT_STOP');
-        const journal=await root.CLICK360_MODULAR_JOURNAL.open();
+        const journal=await (historical?root.CLICK360_P0A_JOURNAL:root.CLICK360_MODULAR_JOURNAL).open();
         try{
-          const coverage=await journal.assertOwnerCoverage(ownerUid,control.businessIds);
+          const coverage=historical?await journal.captureOwner(ownerUid):await journal.assertOwnerCoverage(ownerUid,control.businessIds);
           if(coverage?.enumerationComplete!==true||coverage.recordCount!==0)
             throw Error('SPARK_LOCAL_HANDOFF_OUTBOX_DRIFT_STOP');
         }finally{journal.close();}
@@ -173,6 +242,7 @@
       await assertStable();
       const result=Object.freeze({verified:true,status:preserveSecondary?'SECONDARY_CACHE_PRESERVED':'SERVER_MIRROR_VERIFIED',buildSha,
         ...(preserveSecondary?{secondaryCache:Object.freeze(secondaryCache),cacheHash,cacheUnchanged}:{}),
+        ...(historical?{historicalCloudReceiptVerified:true}:{}),
         controlSourceHash:control.sourceHash,sourceHash:snapshotHash,deviceRevision:local.deviceRevision,
         deviceMetadataHash:metadataHash,businessIds:[...control.businessIds],assertStable});
       localHandoffAuthorities.set(result,{projectId,ownerUid,buildSha,assertCurrent:context});
@@ -231,7 +301,8 @@
               ||typeof currentDevice.deviceId!=='string'||!currentDevice.deviceId)
               throw Error('SPARK_LOCAL_HANDOFF_DEVICE_IDENTITY_REQUIRED');
             const previous=currentDevice.deviceId===control.sourceDeviceId
-              ?null:await verifyServerMirror(control,controlRef,await readLocal(),{preserveSecondary:true});
+              ?null:await verifyServerMirror(control,controlRef,await readLocal(),{
+                preserveSecondary:true,secondaryDevice:currentDevice.deviceId,authorization,cutover});
             if(previous)return previous;
             if(currentDevice.deviceId!==control.sourceDeviceId)secondaryReview('LOCAL_RECORD_UNVERIFIED');
           }

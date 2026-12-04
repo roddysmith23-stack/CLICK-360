@@ -12,6 +12,8 @@ const sources=await Promise.all(files.map(file=>readFile(file,'utf8')));
 const supportSources=await Promise.all(['p0a-journal-reader.js','device-health-readonly.js','modular-operation-journal.js']
   .map(file=>readFile(file,'utf8')));
 const baseline=execFileSync('git',['show','470456c28bb7d09d26c73cd331cbe9ca8971ec83:spark-migration-bootstrap.js'],{encoding:'utf8'});
+const oldStorage=execFileSync('git',['show','7d74331^:v16-storage.js'],{encoding:'utf8'})
+  .replace('root.CLICK360_V16_STORAGE =','root.QA_HISTORICAL_STORAGE =');
 
 for(const name of requested?[requested]:['chromium','webkit']){
   const device=android?(await _android.devices()).find(d=>d.serial()==='emulator-5554'):null;
@@ -54,7 +56,7 @@ for(const name of requested?[requested]:['chromium','webkit']){
         await CLICK360_V16_STORAGE.putSnapshot(tenant,snapshot,{source:'local_change',pendingRemoteSync:true,deviceRevision:'old-receipt'});
         const before=await CLICK360_V16_STORAGE.getSnapshot(tenant);
         localStorage.setItem('synthetic-legacy-cache',JSON.stringify(snapshot));
-        window.FIXTURE={tenant,before,business,options:{db,ownerUid:owner,actorUid:owner,buildSha:b,projectId,
+        window.FIXTURE={tenant,before,business,docs,options:{db,ownerUid:owner,actorUid:owner,buildSha:b,projectId,
           resolveUser:()=>click360Auth.currentUser,resolveContext:()=>tenant,leaseHeld:()=>true,
           readLocal:()=>CLICK360_V16_STORAGE.getSnapshot(tenant),
           readSecondaryCache:options=>options?.allowUnconfirmedReceipt===true
@@ -65,6 +67,7 @@ for(const name of requested?[requested]:['chromium','webkit']){
       });
       await page.addScriptTag({content:sources.at(-1)});
       for(const content of supportSources)await page.addScriptTag({content});
+      await page.addScriptTag({content:oldStorage});
       await page.evaluate(async()=>{
         const {tenant,options,before}=FIXTURE;
         window.click360TenantContext=tenant;
@@ -171,7 +174,69 @@ for(const name of requested?[requested]:['chromium','webkit']){
           ||await api.hash(archive.content)!==installed.legacyArchiveHash
           ||archive.content.localStorageCopy.primary!==localStorage.getItem('synthetic-legacy-cache'))
           throw Error('SECONDARY_ARCHIVE_INVALID');
+      });
+      await page.evaluate(async()=>{
+        const {tenant,before,business,options,docs}=FIXTURE,api=CLICK360_SPARK_MIGRATION,ownerUid=tenant.ownerUid;
+        CLICK360_RELEASE_ASSETS['p0a-journal-reader.js']=options.buildSha;
+        const path=`businesses/${ownerUid}`,control=docs[path+'/metadata/storage'];
+        const frozen=docs[path+'/state/main'];
+        Object.assign(frozen,{schemaVersion:10,ownerUid,ownerId:ownerUid,businessId:ownerUid,tenantKey:tenant.tenantKey});
+        frozen.payload.schemaVersion=10;
+        const approval={ownerUid,sourceHash:control.sourceHash,buildSha:control.buildSha,businessIds:control.businessIds};
+        docs[path+'/storageApprovals/cutover']=approval;
+        docs[path+'/storageApprovals/runtimePreparation']={...approval,captureHash:'a'.repeat(64),journalHash:'b'.repeat(64)};
+        // The material receipt formatter in production is exercised separately
+        // by the served browser test using the historical Firebase writer.
+        const payloadHash=JSON.stringify(frozen.payload),materialHash=api.canonicalJson(frozen.payload);
+        const metadata={source:'cloud_confirmed',pendingRemoteSync:false,baseRevision:2,revision:2,
+          operationId:'remote_hydrate',payloadHash,materialHash};
+        await QA_HISTORICAL_STORAGE.putSnapshot(tenant,before.snapshot,metadata);
+        const original=await options.readLocal();
+        const raw={primary:JSON.stringify(original.snapshot),older:null,metadata:JSON.stringify({...metadata,tenantKey:tenant.tenantKey})};
+        let cache=raw,lease=true,active=true;
+        const opts={...options,readSecondaryCache:request=>request?.historicalReceipt===true?cache:null,
+          matchesLegacyCache:({snapshot},legacy)=>api.canonicalJson(snapshot)===api.canonicalJson({...legacy.data,identity:legacy.identity}),
+          legacyMaterialReceipt:api.canonicalJson,leaseHeld:()=>lease,resolveContext:()=>active?tenant:null};
+        const verify=()=>CLICK360_SPARK_MIGRATION_BOOTSTRAP.create(opts).verifyLocalHandoff();
+        const denied=async (fn,code)=>{
+          try{await fn();throw Error('HISTORICAL_HANDOFF_UNEXPECTEDLY_ALLOWED');}
+          catch(error){if(![error.message,error.localReviewCode].includes(code))throw error;}
+        };
+        cache={...raw,metadata:JSON.stringify({...metadata,tenantKey:tenant.tenantKey,payloadHash:payloadHash+'!'})};
+        await denied(verify,'HISTORICAL_BROWSER_RECEIPT_UNVERIFIED');
+        cache={...raw,older:JSON.stringify({...original.snapshot,products:[]})};
+        await denied(verify,'BROWSER_SNAPSHOT_DIFFERS');
+        cache=raw;
+        frozen.revision++;
+        await denied(verify,'SPARK_LOCAL_HANDOFF_REMOTE_DRIFT_STOP');
+        frozen.revision--;
+        active=false;
+        await denied(verify,'SPARK_MIGRATION_BOOTSTRAP_CONTEXT_CHANGED');
+        active=true;
+        const proof=await verify();
+        if(!proof.historicalCloudReceiptVerified||Object.hasOwn(original,'deviceRevision'))
+          throw Error('HISTORICAL_RECEIPT_PROOF_REQUIRED');
+        const candidate={identity:before.snapshot.identity,businesses:[{id:business}],products:[]};
+        const promote=()=>CLICK360_V16_STORAGE.promoteVerifiedSnapshot(tenant,candidate,
+          {verifiedLocalHandoff:proof,source:'spark_operational_candidate',deviceRevision:'newly-modular'});
+        cache={...raw,metadata:raw.metadata+' '};
+        await denied(promote,'SPARK_LOCAL_HANDOFF_DEVICE_DRIFT_STOP');
+        cache=raw;
+        lease=false;
+        await denied(promote,'SPARK_MIGRATION_BOOTSTRAP_CONTEXT_CHANGED');
+        lease=true;
+        const sibling={...tenant,businessId:'another',tenantKey:`owner:${ownerUid}:business:another`};
+        await QA_HISTORICAL_STORAGE.putSnapshot(sibling,original.snapshot,metadata);
+        await denied(promote,'INDEXEDDB_HANDOFF_OTHER_OWNER_PARTITION');
+        if(JSON.stringify(await options.readLocal())!==JSON.stringify(original))throw Error('HISTORICAL_RECORD_REPLACED_BEFORE_PROOF');
+        await CLICK360_V16_STORAGE.deleteSnapshot(sibling);
+        await promote();
+        const installed=await options.readLocal();
+        if(!installed.legacyArchiveHash||installed.source!=='spark_operational_candidate')
+          throw Error('HISTORICAL_RECEIPT_DURABLE_PROMOTION_FAILED');
+        await QA_HISTORICAL_STORAGE.putSnapshot(tenant,before.snapshot,metadata);
         await window.checkHistoricalJournal();
+        await denied(verify,'SPARK_LOCAL_HANDOFF_OUTBOX_DRIFT_STOP');
       });
       console.log(`PASS ${name} secondary device, prior PIN_REQUIRED reproduced and local cache archived`);
     }finally{await context.close();}

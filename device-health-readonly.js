@@ -23,7 +23,8 @@
   const startupSources=new Set(['remote_applied','cloud_confirmed','local_snapshot','local_change',
     'initial_tenant_snapshot','capacity_recovery','indexeddb_recovery','spark_operational_candidate']);
   const startupReviewCodes=new Set(['LOCAL_RECORD_UNVERIFIED','CAPACITY_PENDING','LOCAL_OPERATIONS_PENDING',
-    'SOURCE_DEVICE_UNVERIFIED','LOCAL_SNAPSHOT_DIFFERS','BROWSER_CACHE_UNVERIFIED','BROWSER_SNAPSHOT_DIFFERS']);
+    'SOURCE_DEVICE_UNVERIFIED','LOCAL_SNAPSHOT_DIFFERS','BROWSER_CACHE_UNVERIFIED','BROWSER_SNAPSHOT_DIFFERS',
+    'HISTORICAL_SERVER_RECEIPT_UNVERIFIED','HISTORICAL_BROWSER_RECEIPT_UNVERIFIED']);
   const kindOf=value=>value===null?'null':Array.isArray(value)?'array':typeof value;
   const typeOf=(value,key)=>!value||!Object.hasOwn(value,key)?'absent'
     :kindOf(value[key]);
