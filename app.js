@@ -1934,7 +1934,8 @@ function parseMoney(value) {
     // server pages for the new business are still being fetched.
     const saved=await queueIndexedSnapshot(candidate,{
       source:'spark_operational_candidate',deviceRevision:uid('spark-business'),
-      expectedDeviceRevision:verifiedLocalHandoff?verifiedLocalHandoff.deviceRevision:indexedTenantCacheMeta?.deviceRevision||'',
+      expectedDeviceRevision:verifiedLocalHandoff?.historicalCloudReceiptVerified
+        ?verifiedLocalHandoff.deviceRevision:indexedTenantCacheMeta?.deviceRevision||'',
       ...(verifiedLocalHandoff?{verifiedLocalHandoff}:{}),
       pendingRemoteSync:indexedTenantCacheMeta?.pendingRemoteSync===true,cloudCapacityBlocked:false
     });
