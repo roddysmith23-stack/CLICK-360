@@ -12646,8 +12646,9 @@ function parseMoney(value) {
       renderOptions
     };
   }
-  const advancedLabelBox = (key, element) => ['qr','barcode','logo','image'].includes(key)
-    || ['qr','barcode','image'].includes(element?.universalType);
+  function advancedLabelBox(key, element) {
+    return ['qr','barcode','logo','image'].includes(key) || ['qr','barcode','image'].includes(element?.universalType);
+  }
   const advancedLabelQr = (key, element) => key === 'qr' || element?.universalType === 'qr';
 
   function legacyLayoutFromUniversalDocument(sourceDocument = {}, objectIds = {}) {

@@ -66,6 +66,7 @@ const FUNCTIONS = [
   'safeImageSrc',
   'loadCanvasImage',
   'resolvedTaxLegend',
+  'advancedLabelBox',
   'resolvedAdvancedLayout',
   'universalDocumentFromAdvancedState',
   'productTaxLegend',
