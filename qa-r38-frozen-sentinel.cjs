@@ -5,7 +5,7 @@ const base='7155238b4e0097c136d9ae9f4be291f25697f012';
 // The RC3 editor fixes update these two hashes only. Commercial and print-provider baselines stay pinned.
 const labelDigests=Object.freeze({
   'universal-label-canvas.js':'bb5ebcadfbbd05783184e6cb9ad32cb6ca27e5bfb0811215287c6768b6deb092',
-  'universal-label-editor.js':'2cfb9a1e5c5124c1063aacf179472c8acd90f8697a4ecbaf61f9d2a40a8cddb6',
+  'universal-label-editor.js':'971a40cf19d1c61661d881927adb978fd747b41adc2f378d43913b15dd337436',
 });
 for(const file of ['firestore.rules','worker-data-boundary.js','v16-domain.js','p0-tenant-guard.js',
   'p2-restaurant-domain.js','p2-logistics-domain.js','safe-update.js','access-flow.js',

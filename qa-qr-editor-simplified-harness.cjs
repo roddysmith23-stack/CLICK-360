@@ -9,8 +9,8 @@
  * canvas. What was missing, and what this locks in:
  *  - QR resize is hard-locked to a 1:1 aspect ratio (never deformable into
  *    a rectangle), with a real minimum printable size.
- *  - Every dragged/resized element is clamped back inside the sticker
- *    bounds, never allowed to hang off the edge.
+ *  - The editor preserves coordinates outside the sticker. Output clips to
+ *    the sticker and the print route rejects a QR crossing its edge.
  *  - A visible "which element is selected" indicator exists outside the
  *    expertOnly element dropdown, so a Normal-mode user has explicit
  *    confirmation they are editing the QR, not a silent/invisible default.
@@ -19,19 +19,24 @@
 const assert = require('assert');
 const fs = require('fs');
 
+const vm = require('node:vm');
 const app = fs.readFileSync('app.js', 'utf8');
-
-// ── 1:1 aspect ratio lock + minimum size on QR resize ──
-assert(app.includes("if (dragState.key === 'qr') element.width = element.height = Math.max(element.width, element.height);"),
-  'resizing the QR on the canvas must force width === height (no deformation into a rectangle)');
-assert(app.includes("Math.max(dragState.key === 'qr' ? 90 : 20, Math.round((dragState.width + dx) / snap) * snap)"),
-  'QR must have a real minimum printable size during drag-resize, distinct from other elements');
-assert(app.includes("element.height = Math.max(key === 'qr' ? 90 : 8, Number($('#labelElementHeight').value || element.height || element.width));"),
-  'the Advanced numeric-field path must enforce the same QR minimum size as the canvas drag path');
-
-// ── Bounds clamping keeps every element inside the sticker ──
-assert(/if \(bounds\.left < 0\) element\.x -= bounds\.left;[\s\S]{0,200}if \(bounds\.right > baseWidth\) element\.x -= bounds\.right - baseWidth;/.test(app),
-  'dragging/resizing any element must clamp it back inside the sticker bounds');
+const editor = fs.readFileSync('universal-label-editor.js', 'utf8');
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync('universal-label-canvas.js', 'utf8'), sandbox);
+const engine = sandbox.CLICK360_UNIVERSAL_LABEL_CANVAS;
+const paper = engine.normalizePaper({ widthMm:40, heightMm:25 });
+const qr = { id:'qa-qr', type:'qr', visible:true, xMm:5, yMm:4, rotation:25, widthMm:14, heightMm:14, layoutVersion:2, freePlacement:true };
+const resized = { ...qr, ...engine.resizeFromCorner(qr, -100, -100, Math.round) };
+assert(resized.widthMm === resized.heightMm && resized.widthMm >= 2,
+  'drag resize uses a minimum canonical square, preserving a 1:1 aspect ratio');
+assert(app.includes('element.height = Math.max(isQr ? 90 : 8') && app.includes('element.height = element.width'),
+  'advanced numerical QR inputs keep their size minimum and link width and height');
+const outside = engine.normalizeDocument({ paper, objects:[{ ...qr, xMm:-4 }] });
+assert.equal(outside.objects[0].xMm, -4, 'editing must keep exterior coordinates');
+assert.equal(engine.objectsOutsidePaper(outside)[0].id, 'qa-qr');
+assert(app.includes("code:'label-qr-outside'") && editor.includes("outside.some((object) => object.type === 'qr')"),
+  'the output paths reject a cropped QR without rewriting the original coordinates');
 
 // ── Simple mode: a visible selected-element indicator exists outside the expertOnly dropdown ──
 const indicatorIdx = app.indexOf('id="labelSelectedElementIndicator"');
@@ -51,4 +56,4 @@ const advancedBody = app.slice(advancedBodyIdx, advancedBodyEnd);
 ['id="labelElementX"', 'id="labelElementY"', 'id="labelElementWidth"', 'id="labelElementHeight"', 'id="labelQrMargin"']
   .forEach((field) => assert(advancedBody.includes(field), `${field} must live inside the Advanced-only geometry block`));
 
-console.log('PASS QR editor: 1:1 lock + minimum size + bounds clamping on drag-resize, visible Normal-mode selection indicator, X/Y/width/height/margin stay Advanced-only');
+console.log('PASS QR editor: 1:1 lock + structural minimum size + explicit crop protection, visible Normal-mode selection indicator, X/Y/width/height/margin stay Advanced-only');

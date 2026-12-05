@@ -44,8 +44,8 @@ const rotationFieldStart = app.lastIndexOf('<div class="field', rotationFieldIdx
 assert(!app.slice(rotationFieldStart, rotationFieldIdx).includes('expertOnly'), 'orientation (content rotation) must be visible in Simple mode');
 
 // ── Physical-impossibility validation actually blocks output, not just warns ──
-assert(app.includes("const blocking = !quantity.valid || !paperValidation.valid || sheetPlan.valid === false;"), 'the wizard must compute a real blocking flag from paper/quantity/sheet-plan validity');
-assert(app.includes("$('#printOne').disabled = copies < 1 || !quantity.valid || !paperValidation.valid || sheetPlan.valid === false;"), 'Print must be disabled when the geometry is physically invalid');
-assert(app.includes("$('#savePdfBtn').disabled = copies < 1 || !quantity.valid || !paperValidation.valid || sheetPlan.valid === false;"), 'Save PDF must be disabled when the geometry is physically invalid');
+assert(app.includes("const blocking = !quantity.valid || !paperValidation.valid || sheetPlan.valid === false || qrClips;"), 'the wizard must compute a real blocking flag from paper/quantity/sheet-plan validity');
+assert(app.includes("$('#printOne').disabled = copies < 1 || blocking;"), 'Print must be disabled when the geometry is physically invalid');
+assert(app.includes("$('#savePdfBtn').disabled = copies < 1 || blocking;"), 'Save PDF must be disabled when the geometry is physically invalid');
 
 console.log('PASS Print Engine Normal mode: raw media-size inputs are expert-only, DPI/orientation are Normal-mode fields, physically impossible geometry blocks output');
