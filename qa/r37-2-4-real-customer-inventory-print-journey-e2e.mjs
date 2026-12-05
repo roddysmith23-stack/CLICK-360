@@ -522,6 +522,11 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
     && Number(await page.locator('#labelElementY').inputValue()) > oldY, 'Expert must move the selected price after the 90° art rotation');
   await page.locator('[data-smart-step-nav="7"]').click();
   await page.locator('#labelCanvasUndo').click();
+  await page.locator('#labelCanvasDuplicate').click();
+  const duplicate = await page.locator('#labelElementSelect').inputValue();
+  assert(duplicate.startsWith('ulc-layer-'), 'Expert duplicates as an independent selectable layer');
+  assert.match(await page.locator('#labelSelectedElementIndicator').textContent(), /Precio/);
+  await page.locator('#labelCanvasUndo').click();
   // A Save As without editing must neither flatten duplicate types nor move
   // artwork through the legacy wizard’s pixel representation.
   const templateB = await save('#saveTemplateAsNewBtn', 'P0 experto B');

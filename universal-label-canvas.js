@@ -294,7 +294,7 @@
   }
   function deleteObjects(document, ids = []) {
     const next = clone(document);
-    next.objects = next.objects.filter((entry) => !ids.includes(entry.id));
+    next.objects = next.objects.filter((entry) => entry.locked || !ids.includes(entry.id));
     return normalizeDocument(next);
   }
   function duplicateObject(document, id) {
@@ -327,9 +327,12 @@
   }
   function arrangeObject(document, id, direction = 'front') {
     const next = clone(document);
-    const target = next.objects.find((entry) => entry.id === id);
-    if (!target) return next;
-    target.z = direction === 'back' ? Math.min(...next.objects.map((entry) => entry.z)) - 1 : Math.max(...next.objects.map((entry) => entry.z)) + 1;
+    const index = next.objects.findIndex((entry) => entry.id === id);
+    if (index < 0 || next.objects[index].locked) return next;
+    const [target] = next.objects.splice(index, 1);
+    if (direction === 'back') next.objects.unshift(target);
+    else next.objects.push(target);
+    next.objects.forEach((entry, z) => { entry.z = z; });
     return normalizeDocument(next);
   }
 

@@ -11183,6 +11183,7 @@ function parseMoney(value) {
 	      if (next < 0 || next >= canvasHistory.length) return;
 	      canvasHistoryIndex = next;
 	      editorLayout = normalizedLabelLayout(JSON.parse(canvasHistory[canvasHistoryIndex]));
+          syncLayerOptions();
 	      syncElementControls();
 	      updatePreview();
 	    };
@@ -11198,17 +11199,29 @@ function parseMoney(value) {
 	      const element = editorLayout[elementSelect.value];
 	      if (!element || element.locked) return toast('Desbloquea el elemento para alinearlo.', 'err');
 	      const baseWidth = Number(canvas.dataset.baseWidth || 260);
-	      element.x = ['qr','barcode','logo','image'].includes(elementSelect.value) ? Math.max(0, (baseWidth - Number(element.width || 0)) / 2) : baseWidth / 2;
+	      element.x = advancedLabelBox(elementSelect.value, element) ? Math.max(0, (baseWidth - Number(element.width || 0)) / 2) : baseWidth / 2;
 	      rememberCanvasLayout(); syncElementControls(); updatePreview();
 	    };
-	    $('#labelCanvasDuplicate').onclick = () => {
-	      const selected = editorLayout[elementSelect.value];
-	      if (!selected || selected.locked) return toast('Desbloquea el elemento para duplicarlo.', 'err');
-	      editorLayout.customText = { ...selected, x:Number(selected.x || 0) + 10, y:Number(selected.y || 0) + 10, visible:true, locked:false, z:Math.max(...Object.values(editorLayout).map((item) => Number(item.z || 0))) + 1 };
-	      $('#labelCustomText').value = $('#labelCustomText').value.trim() || 'Texto duplicado';
-	      elementSelect.value = 'customText';
-	      rememberCanvasLayout(); syncElementControls(); updatePreview();
-	    };
+    $('#labelCanvasDuplicate').onclick = () => {
+      const key = elementSelect.value;
+      const selected = editorLayout[key];
+      if (!selected) return;
+      const options = getOptions();
+      const objectId = canonicalDraft?.objectIds[key] || key;
+      const artwork = universalDocumentFromAdvancedState(product, options)?.objects.find(entry => entry.id === objectId);
+      if (!artwork) return;
+      const layerKey = `ulc-layer-${uid('label-layer')}`;
+      editorLayout[layerKey] = {
+        ...selected, universalType:artwork.type, text:artwork.text, imageData:artwork.imageData,
+        x:Number(selected.x || 0) + 10, y:Number(selected.y || 0) + 10, visible:true, locked:false,
+        layoutVersion:2, z:Math.max(...Object.values(editorLayout).map(item => Number(item.z || 0))) + 1
+      };
+      syncLayerOptions();
+      elementSelect.value = layerKey;
+      rememberCanvasLayout();
+      syncElementControls();
+      updatePreview();
+    };
 	    $('#applyTemplateSelect').value = activeTemplateId;
 	    $('#labelProfileSelect').value = activePrintProfileId;
 	    $('#labelTaxDisplay').value = initialTemplate?.taxDisplay || 'inherit';
@@ -11463,7 +11476,7 @@ function parseMoney(value) {
          const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
          const keys = canonicalDraft ? new Map(Object.entries(canonicalDraft.objectIds).map(([key, id]) => [id, key])) : null;
          previewObjects = (result.document?.objects || []).filter(object => object.visible).map(object => ({
-           key:keys ? keys.get(object.id) : object.id, object,
+           key:keys?.get(object.id) || (editorLayout[object.id] ? object.id : null), object,
            corners:engine.objectOutputCorners(object, previewPaper)
          }));
          logPreviewDiagnostic('render_completed', {
@@ -11606,18 +11619,29 @@ function parseMoney(value) {
       input.oninput = updateSelectedElement;
       input.onchange = updateSelectedElement;
     });
-	    $('#labelLayerUp').onclick = () => { editorLayout[elementSelect.value].z = Math.max(...Object.values(editorLayout).map((item) => Number(item.z || 0))) + 1; updatePreview(); };
-	    $('#labelLayerDown').onclick = () => { editorLayout[elementSelect.value].z = Math.min(...Object.values(editorLayout).map((item) => Number(item.z || 0))) - 1; updatePreview(); };
+    const arrangeLayer = (direction) => {
+      const key = elementSelect.value;
+      if (!editorLayout[key] || editorLayout[key].locked) return;
+      const ordered = Object.keys(editorLayout).filter(id => id !== key).sort((a, b) => editorLayout[a].z - editorLayout[b].z);
+      if (direction === 'back') ordered.unshift(key);
+      else ordered.push(key);
+      ordered.forEach((id, z) => { editorLayout[id].z = z; });
+      rememberCanvasLayout();
+      updatePreview();
+    };
+    $('#labelLayerUp').onclick = () => arrangeLayer('front');
+    $('#labelLayerDown').onclick = () => arrangeLayer('back');
 	    const resizeSelected = (delta) => {
 	      const key = elementSelect.value;
 	      const element = editorLayout[key];
 	      if (!element || element.locked) return toast('Desbloquea el elemento para cambiarlo.', 'err');
-	      if (['qr','barcode','logo','image'].includes(key)) {
-	        const minimum = key === 'qr' ? 90 : 20;
+	      if (advancedLabelBox(key, element)) {
+	        const minimum = advancedLabelQr(key, element) ? 90 : 20;
 	        element.width = Math.max(minimum, Number(element.width || minimum) + delta * 10);
 	        element.height = Math.max(minimum, Number(element.height || element.width) + delta * 10);
-	        if (key === 'qr') element.width = element.height = Math.max(element.width, element.height);
+	        if (advancedLabelQr(key, element)) element.width = element.height = Math.max(element.width, element.height);
 	      } else element.size = Math.max(6, Number(element.size || 10) + delta);
+          rememberCanvasLayout();
 	      syncElementControls(); updatePreview();
 	    };
 	    $('#labelSizeDown').onclick = () => resizeSelected(-1);
@@ -12831,7 +12855,7 @@ function parseMoney(value) {
     const added = [];
     for (const candidate of after) {
       const previous = before.get(candidate.id);
-      const patch = Object.fromEntries(Object.entries(candidate).filter(([key, value]) => key !== 'id' && key !== 'type' && value !== previous[key]));
+      const patch = Object.fromEntries(Object.entries(candidate).filter(([key, value]) => key !== 'id' && key !== 'type' && value !== previous?.[key]));
       if (objectIds[candidate.id]) changes.set(objectIds[candidate.id], patch);
       else if (candidate.visible && Object.keys(patch).length) added.push(candidate);
     }

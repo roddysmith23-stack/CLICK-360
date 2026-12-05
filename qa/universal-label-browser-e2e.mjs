@@ -105,7 +105,10 @@ async function verifyEditorGestures(browser) {
       await page.mouse.move(point.x, point.y);
       await page.mouse.down();
       await page.mouse.move(point.x + dx, point.y + dy, { steps:4 });
-      if (cancel) await page.evaluate(() => {
+      if (cancel === 'lost') {
+        await page.evaluate(() => document.querySelector('#ulcStage').releasePointerCapture(window.__qaPointerId));
+        await page.mouse.move(point.x + dx + 1, point.y + dy);
+      } else if (cancel) await page.evaluate(() => {
         const stage = document.querySelector('#ulcStage');
         stage.dispatchEvent(new PointerEvent('pointercancel', { pointerId:window.__qaPointerId }));
       });
@@ -134,6 +137,8 @@ async function verifyEditorGestures(browser) {
     const beforeCancel = await model();
     await gesture(object, -18, 12, true);
     assert.deepEqual(await model(), beforeCancel, 'Cancellation restores the pre-gesture document');
+    await gesture(object, -18, 12, 'lost');
+    assert.deepEqual(await model(), beforeCancel, 'Losing pointer capture restores the pre-gesture document');
     await field('ulcContentRotation').selectOption('90');
     await gesture(object, -12, 9);
     assert((await model()).Y > beforeCancel.Y, 'Rotated artwork remains movable in physical coordinates');
@@ -182,10 +187,60 @@ async function verifyEditorGestures(browser) {
   }
 }
 
+async function verifyRasterOrder(browser) {
+  const page = await browser.newPage({ viewport:{ width:1280, height:720 } });
+  try {
+    await page.goto(url, { waitUntil:'networkidle' });
+    await page.locator('#ulcRenderCanvas[data-renderer]').waitFor();
+    await page.evaluate(() => {
+      window.Image = new Proxy(window.Image, {
+        construct(target, args) {
+          const image = Reflect.construct(target, args);
+          if (!window.__releaseFirstRaster) {
+            const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+            Object.defineProperty(image, 'src', {
+              set(value) {
+                window.__releaseFirstRaster = () => new Promise(resolve => {
+                  image.addEventListener('load', resolve, { once:true });
+                  src.set.call(image, value);
+                });
+              }
+            });
+          }
+          return image;
+        }
+      });
+    });
+    await page.locator('#ulcImageInput').setInputFiles(path.join(root, 'assets/logo.png'));
+    await page.waitForFunction(() => window.__releaseFirstRaster);
+    await page.locator('#ulcX').fill('17');
+    await page.locator('#ulcX').press('Tab');
+    await page.locator('#ulcSaveTemplateAsNew').click();
+    await page.locator('.ulcTemplateCard').waitFor();
+    const expected = await page.evaluate(async () => {
+      const qa = window.__CLICK360_P2_UNIVERSAL_LABEL_QA__;
+      const model = qa.state().templates[0].universalDocument;
+      const buffer = document.createElement('canvas');
+      await CLICK360_UNIVERSAL_LABEL_CANVAS.renderLabelToCanvas(buffer, model,
+        { product:qa.product, price:'$12.50', qrPayload:'CLICK360:' + qa.product.id });
+      return buffer.toDataURL();
+    });
+    await page.waitForFunction(data => document.querySelector('#ulcRenderCanvas').toDataURL() === data, expected);
+    assert(await page.evaluate(async data => {
+      await window.__releaseFirstRaster();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return document.querySelector('#ulcRenderCanvas').toDataURL() === data;
+    }, expected), 'An old image load must not overwrite a newer raster');
+  } finally {
+    await page.close();
+  }
+}
+
 async function runChromium() {
   const browser = await chromium.launch();
   try {
     await verifyEditorGestures(browser);
+    await verifyRasterOrder(browser);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const errors = collectUnexpectedErrors(page);
     await page.goto(url, { waitUntil: 'networkidle' });

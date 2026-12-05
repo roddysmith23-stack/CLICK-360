@@ -65,6 +65,11 @@ const aligned = canvas.alignObjects(duplicated, ['name-main', copy.id], 'center'
 const firstCenter = aligned.objects.find((object) => object.id === 'name-main').xMm + aligned.objects.find((object) => object.id === 'name-main').widthMm / 2;
 const copyCenter = aligned.objects.find((object) => object.id === copy.id).xMm + aligned.objects.find((object) => object.id === copy.id).widthMm / 2;
 assert.equal(firstCenter, copyCenter);
+const sentBack = canvas.arrangeObject(physical, 'price-main', 'back');
+assert.equal(sentBack.objects[0].id, 'price-main');
+assert.equal(new Set(sentBack.objects.map(object => object.z)).size, sentBack.objects.length);
+const lockedQr = canvas.updateObject(physical, 'qr-main', { locked:true });
+assert.equal(canvas.deleteObjects(lockedQr, ['qr-main']).objects.length, lockedQr.objects.length);
 const boundedWidth = physical.paper.widthMm + 4;
 const bounded = canvas.updateObject(physical, 'name-main', { layoutVersion:2, xMm: -3, yMm: 2, widthMm: boundedWidth, heightMm: 6 });
 const boundedObject = bounded.objects.find((object) => object.id === 'name-main');
