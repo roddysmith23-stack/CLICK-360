@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -82,9 +83,109 @@ async function assertResponsiveLayout(page, browserName) {
   }
 }
 
+async function verifyEditorGestures(browser) {
+  const page = await browser.newPage({ viewport:{ width:1280, height:720 } });
+  try {
+    await page.goto(url, { waitUntil:'networkidle' });
+    const field = id => page.locator('#' + id);
+    const model = () => page.evaluate(() => Object.fromEntries(['X','Y','ObjectWidth','ObjectHeight','Rotation'].map(key =>
+      [key, Number(document.querySelector('#ulc' + key).value)])));
+    const set = async (id, value) => { await field(id).fill(String(value)); await field(id).press('Tab'); };
+    const zoom = value => field('ulcZoom').evaluate((input, next) => {
+      input.value = next;
+      input.dispatchEvent(new Event('input', { bubbles:true }));
+    }, value);
+    const center = async (locator) => {
+      await locator.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await locator.boundingBox();
+      return { x:x + width / 2, y:y + height / 2 };
+    };
+    const gesture = async (locator, dx, dy, cancel = false) => {
+      const point = await center(locator);
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+      await page.mouse.move(point.x + dx, point.y + dy, { steps:4 });
+      if (cancel) await page.evaluate(() => {
+        const stage = document.querySelector('#ulcStage');
+        stage.dispatchEvent(new PointerEvent('pointercancel', { pointerId:window.__qaPointerId }));
+      });
+      await page.mouse.up();
+    };
+    await page.evaluate(() => document.querySelector('#ulcStage').addEventListener('pointerdown', event => {
+      window.__qaPointerId = event.pointerId;
+    }));
+    await field('ulcSnap').uncheck();
+    const object = page.locator('[data-ulc-object="name-main"]');
+    const originalNode = await object.elementHandle();
+    for (const z of [0.5, 1, 1.5, 2]) {
+      await zoom(z);
+      await object.click();
+      const before = await model();
+      await gesture(object, 5 * (96 / 25.4) * z, 5 * (96 / 25.4) * z);
+      const after = await model();
+      assert(Math.abs(after.X - before.X - 5) < 0.45 && Math.abs(after.Y - before.Y - 5) < 0.45,
+        `Canonical drag must move 5 mm at zoom ${z}: ${JSON.stringify({ before, after })}`);
+      await field('ulcUndo').click();
+      assert.deepEqual(await model(), before);
+    }
+    assert(await originalNode.evaluate(node => node.isConnected), 'An edited object stays mounted throughout selection and drag');
+
+    await zoom(1);
+    const beforeCancel = await model();
+    await gesture(object, -18, 12, true);
+    assert.deepEqual(await model(), beforeCancel, 'Cancellation restores the pre-gesture document');
+    await field('ulcContentRotation').selectOption('90');
+    await gesture(object, -12, 9);
+    assert((await model()).Y > beforeCancel.Y, 'Rotated artwork remains movable in physical coordinates');
+    await field('ulcContentRotation').selectOption('0');
+    await field('ulcLock').click();
+    const locked = await model();
+    await gesture(object, 12, 9);
+    assert.deepEqual(await model(), locked);
+    await field('ulcLock').click();
+
+    await set('ulcX', -3);
+    assert.equal((await model()).X, -3);
+    await page.evaluate(() => window.__CLICK360_P2_UNIVERSAL_LABEL_QA__.failNextSave());
+    await field('ulcSaveTemplateAsNew').click();
+    assert.equal(await page.locator('.ulcTemplateCard').count(), 0);
+    assert.equal((await model()).X, -3);
+    await field('ulcSaveTemplateAsNew').click();
+    await page.locator('.ulcTemplateCard').waitFor();
+    await set('ulcX', 7);
+    await page.locator('[data-ulc-tpl-edit]').click();
+    await field('ulcObjectSelect').selectOption('name-main');
+    assert.equal((await model()).X, -3, 'Reopening restores the exterior coordinate without clamping');
+
+    await set('ulcStartSlot', 2);
+    await field('ulcFillRow').click();
+    assert.equal(await field('ulcQuantity').inputValue(), '1');
+    await page.locator('#ulcSheetPages [data-status="filled"] img').waitFor();
+    assert.equal(await page.locator('#ulcSheetPages [data-status="filled"]').getAttribute('data-slot'), '2');
+    await field('ulcReserveSlot').selectOption('2');
+    await field('ulcToggleSlot').click();
+    await page.waitForFunction(() => /casillas/.test(document.querySelector('#ulcSheetSummary').textContent));
+    await field('ulcToggleSlot').click();
+    await page.locator('#ulcSheetPages [data-status="filled"]').waitFor();
+
+    await field('ulcObjectSelect').selectOption('qr-main');
+    await set('ulcX', -5);
+    await field('ulcSystemPrint').click();
+    assert(await page.evaluate(() => window.__CLICK360_P2_UNIVERSAL_LABEL_QA__.state().messages
+      .some(({ message }) => message.includes('QR quedaría cortado'))));
+    assert.equal(await page.locator('#click360PrintPortal[data-ready="true"]').count(), 0);
+    await field('ulcFitObject').click();
+    await field('ulcSystemPrint').click();
+    await page.locator('#click360PrintPortal[data-ready="true"]').waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
 async function runChromium() {
   const browser = await chromium.launch();
   try {
+    await verifyEditorGestures(browser);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const errors = collectUnexpectedErrors(page);
     await page.goto(url, { waitUntil: 'networkidle' });

@@ -392,10 +392,13 @@
       ? paper.marginTopMm + paper.marginBottomMm + paper.rows * paper.labelHeightMm
         + Math.max(0, paper.rows - 1) * paper.gapVerticalMm
       : paper.rows * rowPitchMm;
-    const declaredWidth = paper.mediaWidthMm > 0 && paper.mediaWidthMm <= naturalWidthMm * SANITY_FACTOR
+    const standardSheet = paper.mediaType === 'sheet' && [[210,297], [215.9,279.4]].some(([w,h]) =>
+      Math.abs(Math.min(paper.mediaWidthMm, paper.mediaHeightMm) - w) <= 0.1
+      && Math.abs(Math.max(paper.mediaWidthMm, paper.mediaHeightMm) - h) <= 0.1);
+    const declaredWidth = paper.mediaWidthMm > 0 && (standardSheet || paper.mediaWidthMm <= naturalWidthMm * SANITY_FACTOR)
       ? paper.mediaWidthMm : naturalWidthMm;
     const declaredHeight = paper.mediaType === 'sheet' && paper.mediaHeightMm > 0
-      && paper.mediaHeightMm <= naturalHeightMm * SANITY_FACTOR ? paper.mediaHeightMm : naturalHeightMm;
+      && (standardSheet || paper.mediaHeightMm <= naturalHeightMm * SANITY_FACTOR) ? paper.mediaHeightMm : naturalHeightMm;
     return {
       widthMm: Number(Math.max(naturalWidthMm, declaredWidth).toFixed(3)),
       heightMm: Number(Math.max(naturalHeightMm, declaredHeight).toFixed(3)),
@@ -413,6 +416,10 @@
     const requiredWidth = media.naturalWidthMm;
     const requiredHeight = media.naturalHeightMm;
 
+    if (Number(input.columns) > 6 || Number(input.rows) > 20) errors.push('Configura hasta 6 columnas y 20 filas por hoja o tramo.');
+    if (paper.mediaType !== 'sheet' && Number(input.pitchMm) > 0 && Number(input.pitchMm) + 0.001 < paper.labelHeightMm) {
+      errors.push('El paso del rollo es menor que el alto del adhesivo.');
+    }
     if (paper.labelWidthMm < 10 || paper.labelHeightMm < 10) errors.push('Cada sticker debe medir al menos 10 mm por lado.');
     if (paper.columns > 1 && paper.mediaWidthMm <= 0) {
       if (paper.mediaType === 'sheet') errors.push('Confirma el ancho total de la hoja para usar varias columnas.');

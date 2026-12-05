@@ -498,6 +498,30 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
   assertStrict.equal(Number(await page.locator('#ulcY').inputValue()), originalY);
   await page.locator('#ulcAdvanced').click();
   assertStrict.equal(await page.locator('#labelContentRotation').inputValue(), '90');
+  const expertCanvas = page.locator('#labelPreviewCanvas');
+  await expertCanvas.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => Number(document.querySelector('#labelPreviewCanvas')?.dataset.baseWidth) > 0);
+  const expertBox = await expertCanvas.boundingBox();
+  const priceCenter = await page.evaluate(model => {
+    const { paper } = model;
+    const price = model.objects.find(object => object.type === 'price' && object.visible);
+    const corners = CLICK360_UNIVERSAL_LABEL_CANVAS.objectOutputCorners(price, paper);
+    return { x:(corners[0].xMm + corners[2].xMm) / (2 * paper.widthMm),
+      y:(corners[0].yMm + corners[2].yMm) / (2 * paper.heightMm) };
+  }, first);
+  assert(expertBox, 'The Expert preview must be reachable in the Scroll viewport');
+  const px = expertBox.x + priceCenter.x * expertBox.width, py = expertBox.y + priceCenter.y * expertBox.height;
+  await page.mouse.move(px, py);
+  await page.mouse.down();
+  const oldX = Number(await page.locator('#labelElementX').inputValue());
+  const oldY = Number(await page.locator('#labelElementY').inputValue());
+  await page.mouse.move(px - 9, py + 8, { steps:4 });
+  await page.mouse.up();
+  assertStrict.equal(await page.locator('#labelElementSelect').inputValue(), 'price');
+  assert(Number(await page.locator('#labelElementX').inputValue()) > oldX
+    && Number(await page.locator('#labelElementY').inputValue()) > oldY, 'Expert must move the selected price after the 90° art rotation');
+  await page.locator('[data-smart-step-nav="7"]').click();
+  await page.locator('#labelCanvasUndo').click();
   // A Save As without editing must neither flatten duplicate types nor move
   // artwork through the legacy wizard’s pixel representation.
   const templateB = await save('#saveTemplateAsNewBtn', 'P0 experto B');
@@ -524,6 +548,8 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
       window.dispatchEvent(new Event('afterprint'));
     };
   });
+  const acceptClipWarning = dialog => /cruza el borde/.test(dialog.message()) ? dialog.accept() : dialog.dismiss();
+  page.on('dialog', acceptClipWarning);
   await page.locator('#ulcSystemPrint').click();
   await page.waitForFunction(() => window.qaPrintCaptures.length === 1);
   await page.locator('#ulcSystemPrint').click();
@@ -542,13 +568,21 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
     assert(Math.abs(Number(width) * 25.4 / 72 - 92) < 0.05
       && Math.abs(Number(height) * 25.4 / 72 - 64) < 0.05, 'PDF must preserve the physical row');
   }
+  await page.locator('.ulcMeasurement summary').click();
+  await page.locator('#ulcCalibrationSheet').click();
+  await page.waitForFunction(() => window.qaPrintCaptures.length === 3);
+  await page.locator('#ulcCalibrationThreeRows').click();
+  await page.waitForFunction(() => window.qaPrintCaptures.length === 4);
+  const calibration = await page.evaluate(() => window.qaPrintCaptures.slice(2));
+  assertStrict.deepEqual(calibration, [1, 3].map(rows => Array.from({ length:rows }, () => ({ width:'92mm', height:'64mm' }))));
+  page.off('dialog', acceptClipWarning);
   await page.reload({ waitUntil:'domcontentloaded' });
   await waitForWriteReady(page);
   await page.evaluate(() => window.click360Route('inventory'));
   await open();
   await page.locator(`[data-ulc-tpl-edit="${templateB.id}"]`).click();
   assertStrict.equal(await page.locator('#ulcContentRotation').inputValue(), '90');
-  for (const [width,height] of [[1366,768],[320,568],[390,844],[844,390],[820,1180]]) {
+  for (const [width,height] of [[1366,768],[320,568],[390,844],[844,390],[768,1024],[1024,600],[1920,1080]]) {
     await page.setViewportSize({ width,height });
     await page.locator('#ulcFitScreen').click();
     const fitted = await page.evaluate(() => {

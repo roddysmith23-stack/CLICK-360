@@ -10744,6 +10744,11 @@ function parseMoney(value) {
   function normalizedLabelLayout(layout = {}) {
     const defaults = defaultLabelLayout();
     Object.keys(defaults).forEach((key) => { defaults[key] = { ...defaults[key], ...(layout[key] || {}) }; });
+    for (const [key, layer] of Object.entries(layout)) {
+      if (/^ulc-layer-[a-zA-Z0-9:_-]+$/.test(key) && window.CLICK360_UNIVERSAL_LABEL_CANVAS?.OBJECT_TYPES.includes(layer?.universalType)) {
+        defaults[key] = { ...layer };
+      }
+    }
     return defaults;
   }
   const LABEL_PAPER_PRESETS = Object.freeze({
@@ -10905,7 +10910,7 @@ function parseMoney(value) {
       await renderUniversalLabelArtwork(canvas, product, documentModel);
       canvas.dataset.baseWidth = String(baseWidth);
       canvas.dataset.baseHeight = String(baseHeight);
-      return { widthMm, heightMm, baseWidth, baseHeight, layout, paper:documentModel.paper };
+      return { widthMm, heightMm, baseWidth, baseHeight, layout, paper:documentModel.paper, document:documentModel };
     }
     const w = baseWidth * scale;
     const h = baseHeight * scale;
@@ -11103,7 +11108,8 @@ function parseMoney(value) {
 	        controls.scrollTo({ top: Math.max(0, nextTop), behavior:'smooth' });
 	      });
 	    };
-	    const showSmartPrintStep = (requestedStep) => {
+	    let refreshPaperPreview = () => {};
+    const showSmartPrintStep = (requestedStep) => {
 	      smartPrintStep = Math.max(1, Math.min(9, Number(requestedStep) || 1));
 	      const simple = labelEditorModal.dataset.labelMode === 'simple';
 	      labelEditorModal.dataset.smartStepCurrent = String(smartPrintStep);
@@ -11129,7 +11135,8 @@ function parseMoney(value) {
 		        ? `Imprimir etiquetas ${icon('printer')}`
 	        : `Continuar ${icon('arrow-right')}`;
 	      const targetPanel = labelEditorModal.querySelector(`.labelControls [data-smart-step="${smartPrintStep}"]`);
-	      if (smartPrintStep !== 7) scrollSmartPanelIntoView(targetPanel);
+	      if (smartPrintStep === 7) refreshPaperPreview();
+          else scrollSmartPanelIntoView(targetPanel);
 	    };
     $$('[data-label-mode]', labelEditorModal).forEach((button) => button.onclick = () => {
       if (button.dataset.labelMode === 'simple' && labelEditorModal.dataset.labelMode === 'expert') {
@@ -11184,7 +11191,7 @@ function parseMoney(value) {
 	    $('#labelCanvasRotate').onclick = () => {
 	      const element = editorLayout[elementSelect.value];
 	      if (!element || element.locked) return toast('Desbloquea el elemento para rotarlo.', 'err');
-	      element.rotation = (Number(element.rotation || 0) + 90) % 360;
+	      element.rotation = ((Number(element.rotation || 0) + 270) % 360 + 360) % 360 - 180;
 	      rememberCanvasLayout(); syncElementControls(); updatePreview();
 	    };
 	    $('#labelCanvasAlign').onclick = () => {
@@ -11332,7 +11339,7 @@ function parseMoney(value) {
 	      const previewMediaWidth = paperValidation.paper?.mediaWidthMm || paperValidation.requiredWidthMm || options.widthMm;
 	      const previewMediaHeight = paperValidation.paper?.mediaHeightMm || paperValidation.requiredHeightMm || options.heightMm;
 	      preview.dataset.geometryFingerprint = window.CLICK360_SMART_PRINT?.paperGeometryFingerprint(paper) || '';
-	      preview.innerHTML = (sheetPlan.pages || []).map((page) => `<section class="labelPreviewPage" style="--media-aspect:${previewMediaWidth / Math.max(1, previewMediaHeight)}" aria-label="${sheetPlan.mediaType === 'sheet' ? 'Hoja' : 'Tramo'} ${page.index + 1}"><header>${sheetPlan.mediaType === 'sheet' ? 'Hoja' : 'Tramo'} ${page.index + 1}</header><div class="labelPreviewCells">${(page.cells || page.sheetCells || []).map((cell, index) => {
+	      preview.innerHTML = (sheetPlan.pages || []).slice(0, 6).map((page) => `<section class="labelPreviewPage" style="--media-aspect:${previewMediaWidth / Math.max(1, previewMediaHeight)}" aria-label="${sheetPlan.mediaType === 'sheet' ? 'Hoja' : 'Tramo'} ${page.index + 1}"><header>${sheetPlan.mediaType === 'sheet' ? 'Hoja' : 'Tramo'} ${page.index + 1}</header><div class="labelPreviewCells">${(page.cells || page.sheetCells || []).map((cell, index) => {
 	        const status = cell?.status || (cell ? 'filled' : 'empty');
 	        const slot = cell?.slot || index + 1;
 	        const isStart = status === 'filled' && !(page.cells || []).slice(0, index).some(candidate => candidate.status === 'filled') && page.index === 0;
@@ -11342,6 +11349,12 @@ function parseMoney(value) {
 	        const height = options.heightMm / Math.max(1, previewMediaHeight) * 100;
 	        return `<span class="${status}${isStart ? ' start' : ''}" style="left:${left}%;top:${top}%;width:${width}%;height:${height}%;" title="Casilla ${slot}: ${status === 'filled' ? 'etiqueta' : status === 'used' ? 'ya usada' : 'libre'}">${status === 'filled' ? slot : status === 'used' ? '×' : ''}</span>`;
 	      }).join('')}</div></section>`).join('');
+      if (previewArt && smartPrintStep === 7) preview.querySelectorAll('.filled').forEach((slot) => {
+        const image = document.createElement('img');
+        image.src = previewArt;
+        image.alt = `Etiqueta ${slot.textContent}`;
+        slot.replaceChildren(image);
+      });
       const startGrid = $('#labelStartGrid');
       startGrid.style.setProperty('--label-columns', String(options.columns));
       startGrid.innerHTML = Array.from({ length:capacity }, (_, index) => {
@@ -11370,7 +11383,9 @@ function parseMoney(value) {
         showUrl:options.showUrl,
         visibleUrl:options.showUrl ? productPayload(product) : ''
       });
-	      const blocking = !quantity.valid || !paperValidation.valid || sheetPlan.valid === false;
+      const outsideObjects = documentModel ? window.CLICK360_UNIVERSAL_LABEL_CANVAS.objectsOutsidePaper(documentModel) : [];
+      const qrClips = outsideObjects.some(object => object.type === 'qr' && object.freePlacement);
+      const blocking = !quantity.valid || !paperValidation.valid || sheetPlan.valid === false || qrClips;
       latestSmartPreflight = {
         blocking,
         quantity,
@@ -11380,7 +11395,8 @@ function parseMoney(value) {
         core:corePreflight,
         options
       };
-	      const messages = [...paperValidation.errors, ...(sheetPlan.errors || []), ...validation.errors,
+	      const messages = [...(qrClips ? ['Ajusta el QR dentro del adhesivo antes de imprimir.'] : []),
+            ...paperValidation.errors, ...(sheetPlan.errors || []), ...validation.errors,
 	        ...(corePreflight?.errors || []).map((item) => item.message),
 	        ...paperValidation.warnings, ...validation.warnings,
 	        ...(corePreflight?.warnings || []).map((item) => item.message)];
@@ -11398,13 +11414,24 @@ function parseMoney(value) {
 	        { status:'warning', message:'En Windows o Chrome usa escala 100 % y desactiva encabezados y pies' }
 	      ];
       $('#labelPreflightList').innerHTML = checks.map((check) => `<div class="${check.status}"><span>${check.status === 'pass' ? '✓' : check.status === 'error' ? '×' : '!'}</span><p>${escapeHtml(check.message || '')}</p></div>`).join('');
-      $('#printOne').disabled = copies < 1 || !quantity.valid || !paperValidation.valid || sheetPlan.valid === false;
-      $('#savePdfBtn').disabled = copies < 1 || !quantity.valid || !paperValidation.valid || sheetPlan.valid === false;
+      $('#printOne').disabled = copies < 1 || blocking;
+      $('#savePdfBtn').disabled = copies < 1 || blocking;
       return latestSmartPreflight;
     };
 
 	    let previewGeneration = 0;
       let previewPaper;
+      let previewObjects = [];
+      let previewArt = '';
+      let latestPreviewSurface;
+      let gestureFrame = 0;
+      const queueGesturePreview = () => {
+        if (gestureFrame) return;
+        gestureFrame = requestAnimationFrame(() => {
+          gestureFrame = 0;
+          if (canvas.isConnected) updatePreview();
+        });
+      };
 	    // Debug-only preview lifecycle log — enable via localStorage.setItem('CLICK360_DEBUG_LABEL_PREVIEW','1').
 	    // Never logs product/customer identity — only structural render facts (template id, element
 	    // counts, canvas size, timings, error). Added after a production incident where this preview
@@ -11429,29 +11456,41 @@ function parseMoney(value) {
          canvas.dataset.baseHeight = surface.dataset.baseHeight;
          canvas.getContext('2d').drawImage(surface, 0, 0);
          previewPaper = result.paper;
-	         logPreviewDiagnostic('render_completed', {
-	           durationMs: Math.round(performance.now() - startedAt),
-	           canvasWidthAfter: canvas.width,
-	           canvasHeightAfter: canvas.height
-	         });
-	         if (generation !== previewGeneration || !result) return;
-	       const selectedKey = $('#labelElementSelect').value;
-	       const selected = result.layout[selectedKey];
-		       if (selected?.visible !== false && Number(getOptions().contentRotation) === 0) {
-	         const bounds = hitBounds(selectedKey, selected);
-	         const context = canvas.getContext('2d');
-	         const previewScale = canvas.width / Number(canvas.dataset.baseWidth || result.baseWidth || 260);
-	         context.save();
-	         context.strokeStyle = '#d9a928';
-		         context.lineWidth = Math.max(2, previewScale);
-		         context.setLineDash([4 * previewScale, 3 * previewScale]);
-		         context.strokeRect(bounds.left * previewScale, bounds.top * previewScale, Math.max(1, bounds.right - bounds.left) * previewScale, Math.max(1, bounds.bottom - bounds.top) * previewScale);
-		         context.setLineDash([]);
-		         context.fillStyle = '#d9a928';
-		         context.fillRect(bounds.right * previewScale - 7, bounds.bottom * previewScale - 7, 14, 14);
-	         context.restore();
-	       }
-	       const qr = editorLayout.qr;
+         if (!dragState) {
+           latestPreviewSurface = surface;
+           previewArt = smartPrintStep === 7 ? surface.toDataURL() : '';
+         }
+         const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+         const keys = canonicalDraft ? new Map(Object.entries(canonicalDraft.objectIds).map(([key, id]) => [id, key])) : null;
+         previewObjects = (result.document?.objects || []).filter(object => object.visible).map(object => ({
+           key:keys ? keys.get(object.id) : object.id, object,
+           corners:engine.objectOutputCorners(object, previewPaper)
+         }));
+         logPreviewDiagnostic('render_completed', {
+           durationMs: Math.round(performance.now() - startedAt),
+           canvasWidthAfter: canvas.width,
+           canvasHeightAfter: canvas.height
+         });
+         const selection = previewObjects.find(item => item.key && item.key === $('#labelElementSelect').value);
+         if (selection) {
+           const context = canvas.getContext('2d');
+           const points = selection.corners.map(point => [point.xMm / previewPaper.widthMm * canvas.width,
+             point.yMm / previewPaper.heightMm * canvas.height]);
+           context.save();
+           context.strokeStyle = '#d9a928';
+           context.lineWidth = Math.max(2, canvas.width / 180);
+           context.setLineDash([6, 4]);
+           context.beginPath();
+           points.forEach(([x, y], index) => index ? context.lineTo(x, y) : context.moveTo(x, y));
+           context.closePath();
+           context.stroke();
+           if (!selection.object.locked) {
+             context.fillStyle = '#d9a928';
+             context.fillRect(points[2][0] - 7, points[2][1] - 7, 14, 14);
+           }
+           context.restore();
+         }
+       const qr = editorLayout.qr;
        $('#labelQrWarning').textContent = Number(qr.width || 0) < 90 ? 'Aumenta el QR: por debajo de 90 px puede perder legibilidad.' : '';
        updateSheetPreview();
 	       } catch (err) {
@@ -11462,6 +11501,11 @@ function parseMoney(value) {
           toast('No se pudo generar la vista previa de la etiqueta. Revisa el diseño o recarga CLICK 360.', 'err');
         }
 	       }
+    };
+
+    refreshPaperPreview = () => {
+      if (latestPreviewSurface && !previewArt) previewArt = latestPreviewSurface.toDataURL();
+      updateSheetPreview();
     };
 
     // Auto sync qrBgColor to labelBgColor if they were matching
@@ -11501,6 +11545,19 @@ function parseMoney(value) {
     $('#labelPriceScale').oninput = (e) => { $('#priceScaleVal').textContent = e.target.value + 'x'; updatePreview(); };
 
     const elementSelect = $('#labelElementSelect');
+    const syncLayerOptions = () => {
+      const selected = elementSelect.value;
+      elementSelect.querySelectorAll('[data-extra-layer]').forEach(option => option.remove());
+      for (const [key, layer] of Object.entries(editorLayout)) {
+        if (!key.startsWith('ulc-layer-')) continue;
+        const option = document.createElement('option');
+        option.dataset.extraLayer = '';
+        option.value = key;
+        option.textContent = `${{ qr:'QR', name:'Nombre', barcode:'Código de barras', price:'Precio', sku:'SKU', text:'Texto', image:'Imagen' }[layer.universalType]} · ${key.slice(-6)}`;
+        elementSelect.appendChild(option);
+      }
+      if (editorLayout[selected]) elementSelect.value = selected;
+    };
     const syncElementControls = () => {
       const key = elementSelect.value;
       const element = editorLayout[key];
@@ -11512,7 +11569,7 @@ function parseMoney(value) {
       $('#labelElementX').value = Math.round(Number(element.x || 0));
       $('#labelElementY').value = Math.round(Number(element.y || 0));
 	      $('#labelElementWidth').value = Math.round(Number(element.width || 20));
-	      $('#labelElementHeight').value = Math.round(Number(['qr','barcode','logo','image'].includes(key) ? (element.height || element.width || 20) : (element.size || 10)));
+	      $('#labelElementHeight').value = Math.round(Number(advancedLabelBox(key, element) ? (element.height || element.width || 20) : (element.size || 10)));
 	      $('#labelToggleVisibility span').textContent = element.visible === false ? 'Mostrar' : 'Ocultar';
 	      $('#labelToggleLock span').textContent = element.locked === true ? 'Desbloquear' : 'Bloquear';
 	    };
@@ -11521,19 +11578,26 @@ function parseMoney(value) {
       const element = editorLayout[key];
       if (!element) return;
       const input = event.target;
+      if (element.locked && input.id !== 'labelElementLocked') { syncElementControls(); return; }
+      const isQr = advancedLabelQr(key, element);
       switch (input.id) {
         case 'labelElementVisible': element.visible = input.checked; break;
         case 'labelElementLocked': element.locked = input.checked; break;
         case 'labelElementX': element.x = Number(input.value || 0); break;
         case 'labelElementY': element.y = Number(input.value || 0); break;
-        case 'labelElementWidth': element.width = Math.max(key === 'qr' ? 90 : 8, Number(input.value || 8)); break;
+        case 'labelElementWidth': element.width = Math.max(isQr ? 90 : 8, Number(input.value || 8)); break;
         case 'labelElementHeight':
-          if (['qr','barcode','logo','image'].includes(key)) element.height = Math.max(key === 'qr' ? 90 : 8, Number($('#labelElementHeight').value || element.height || element.width));
+          if (advancedLabelBox(key, element)) element.height = Math.max(isQr ? 90 : 8, Number($('#labelElementHeight').value || element.height || element.width));
           else element.size = Math.max(6, Number(input.value || 6));
           break;
       }
-      if (key === 'qr' && input.id === 'labelElementWidth') element.height = element.width;
-      if (key === 'qr' && input.id === 'labelElementHeight') element.width = element.height;
+      if (isQr && input.id === 'labelElementWidth') element.height = element.width;
+      if (isQr && input.id === 'labelElementHeight') element.width = element.height;
+      if (['labelElementX','labelElementY','labelElementWidth','labelElementHeight'].includes(input.id)) {
+        element.layoutVersion = 2;
+        if (isQr) element.freePlacement = true;
+      }
+      if (event.type === 'change') rememberCanvasLayout();
       updatePreview();
     };
     elementSelect.onchange = () => { syncElementControls(); updatePreview(); };
@@ -11629,14 +11693,9 @@ function parseMoney(value) {
 	      $('.closeBtn', previewRoot).onclick = () => previewRoot.remove();
 	    };
 
-    const hitBounds = (key, element) => {
-      if (['qr','barcode','logo','image'].includes(key)) return { left: element.x, top: element.y, right: element.x + element.width, bottom: element.y + (element.height || element.width) };
-      const half = Number(element.width || 100) / 2;
-      return { left: element.x - half, top: element.y - Number(element.size || 10) * 1.3, right: element.x + half, bottom: element.y + 5 };
-    };
-	    let dragState = null;
-	    canvas.style.touchAction = 'none';
-	    canvas.addEventListener('keydown', (event) => {
+    let dragState = null;
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('keydown', (event) => {
 	      const key = elementSelect.value;
 	      const element = editorLayout[key];
 	      if (!element || element.locked) return;
@@ -11654,75 +11713,104 @@ function parseMoney(value) {
 	      if (!direction) return;
 	      event.preventDefault();
 	      const step = event.shiftKey ? 10 : 2;
-	      element.x = Number(element.x || 0) + direction[0] * step;
-	      element.y = Number(element.y || 0) + direction[1] * step;
+	      const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+          if (!previewPaper || !engine) return;
+          const origin = engine.fromOutputPoint(previewPaper, 0, 0);
+          const target = engine.fromOutputPoint(previewPaper, ...direction);
+          element.x += (target.xMm - origin.xMm) * step;
+          element.y += (target.yMm - origin.yMm) * step;
+          element.layoutVersion = 2;
+          if (advancedLabelQr(key, element)) element.freePlacement = true;
+          rememberCanvasLayout();
 	      syncElementControls();
 	      updatePreview();
 	    });
-	    const previewPoint = (event, baseWidth, baseHeight) => {
+	    const previewPoint = (event) => {
       const rect = canvas.getBoundingClientRect();
-      const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
-      const paper = previewPaper;
-      if (!paper) return { x:(event.clientX - rect.left) * baseWidth / rect.width, y:(event.clientY - rect.top) * baseHeight / rect.height };
-      const point = engine.fromOutputPoint(paper, (event.clientX - rect.left) * paper.widthMm / rect.width,
-        (event.clientY - rect.top) * paper.heightMm / rect.height);
-      return { x:point.xMm * baseWidth / paper.widthMm, y:point.yMm * baseHeight / paper.heightMm };
+      return {
+        xMm:(event.clientX - rect.left) * previewPaper.widthMm / rect.width,
+        yMm:(event.clientY - rect.top) * previewPaper.heightMm / rect.height
+      };
     };
-    canvas.addEventListener('pointerdown', (event) => {
-      const baseWidth = Number(canvas.dataset.baseWidth || 260);
-      const baseHeight = Number(canvas.dataset.baseHeight || 380);
-      const point = previewPoint(event, baseWidth, baseHeight);
-      const hit = Object.entries(editorLayout).filter(([, element]) => element.visible !== false).sort((a, b) => Number(b[1].z || 0) - Number(a[1].z || 0)).find(([key, element]) => {
-        const bounds = hitBounds(key, element);
-        return point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom;
-      });
-      if (!hit) return;
-	      elementSelect.value = hit[0];
-	      syncElementControls();
-	      if (hit[1].locked) return toast('Este elemento esta bloqueado.', 'err');
-	      const bounds = hitBounds(hit[0], hit[1]);
-	      const resize = Math.abs(point.x - bounds.right) <= 14 && Math.abs(point.y - bounds.bottom) <= 14;
-	      dragState = {
-	        key: hit[0], mode: resize ? 'resize' : 'move', startX: point.x, startY: point.y,
-	        x: Number(hit[1].x || 0), y: Number(hit[1].y || 0), width: Number(hit[1].width || 20),
-	        height: Number(hit[1].height || hit[1].width || 20), size: Number(hit[1].size || 10)
-	      };
-      canvas.setPointerCapture(event.pointerId);
-      event.preventDefault();
+    const hitsPolygon = (point, corners) => corners.every((corner, index) => {
+      const next = corners[(index + 1) % corners.length];
+      return (next.xMm - corner.xMm) * (point.yMm - corner.yMm) - (next.yMm - corner.yMm) * (point.xMm - corner.xMm) >= -0.001;
     });
-    canvas.addEventListener('pointermove', (event) => {
-      if (!dragState) return;
-      const baseWidth = Number(canvas.dataset.baseWidth || 260);
-      const baseHeight = Number(canvas.dataset.baseHeight || 380);
-	      const point = previewPoint(event, baseWidth, baseHeight);
-	      const element = editorLayout[dragState.key];
-	      const snap = $('#labelSnap').checked ? 5 : 1;
-	      if (dragState.mode === 'resize') {
-	        const dx = point.x - dragState.startX;
-	        const dy = point.y - dragState.startY;
-	        element.width = Math.max(dragState.key === 'qr' ? 90 : 20, Math.round((dragState.width + dx) / snap) * snap);
-	        if (['qr','barcode','logo','image'].includes(dragState.key)) {
-	          element.height = Math.max(dragState.key === 'qr' ? 90 : 20, Math.round((dragState.height + dy) / snap) * snap);
-	          if (dragState.key === 'qr') element.width = element.height = Math.max(element.width, element.height);
-	        } else {
-	          element.size = Math.max(6, Math.round((dragState.size + dy / 2) / snap) * snap);
-	        }
-	      } else {
-	        element.x = Math.round((dragState.x + point.x - dragState.startX) / snap) * snap;
-	        element.y = Math.round((dragState.y + point.y - dragState.startY) / snap) * snap;
-	      }
-      const bounds = hitBounds(dragState.key, element);
-      if (bounds.left < 0) element.x -= bounds.left;
-      if (bounds.top < 0) element.y -= bounds.top;
-      if (bounds.right > baseWidth) element.x -= bounds.right - baseWidth;
-      if (bounds.bottom > baseHeight) element.y -= bounds.bottom - baseHeight;
+    canvas.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || dragState || !previewPaper) return;
+      const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+      const point = previewPoint(event);
+      const rect = canvas.getBoundingClientRect();
+      const selected = previewObjects.find(item => item.key && item.key === elementSelect.value && !item.object.locked);
+      const corner = selected?.corners[2];
+      const resize = corner && Math.hypot((point.xMm - corner.xMm) * rect.width / previewPaper.widthMm,
+        (point.yMm - corner.yMm) * rect.height / previewPaper.heightMm) <= 12;
+      const hit = resize ? selected : [...previewObjects].reverse().find(item => item.key && hitsPolygon(point, item.corners));
+      if (!hit || !editorLayout[hit.key]) return;
+      elementSelect.value = hit.key;
       syncElementControls();
       updatePreview();
+      if (hit.object.locked) return;
+      const start = engine.fromOutputPoint(previewPaper, point.xMm, point.yMm);
+      dragState = { pointerId:event.pointerId, key:hit.key, resize, start, object:hit.object,
+        before:{ ...editorLayout[hit.key] }, paper:previewPaper };
+      try { canvas.setPointerCapture(event.pointerId); } catch {}
+      canvas.focus({ preventScroll:true });
       event.preventDefault();
     });
-	    const stopDrag = () => { if (dragState) rememberCanvasLayout(); dragState = null; };
+    const moveDrag = (event) => {
+      if (dragState?.pointerId !== event.pointerId) return;
+      const { key, resize, start, before, object, paper } = dragState;
+      const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+      const point = previewPoint(event);
+      const local = engine.fromOutputPoint(paper, point.xMm, point.yMm);
+      const dx = local.xMm - start.xMm, dy = local.yMm - start.yMm;
+      const step = $('#labelSnap').checked ? 1 : 0;
+      const snap = value => step ? Math.round(value / step) * step : value;
+      const element = editorLayout[key] = { ...before };
+      if (Math.hypot(dx, dy) < 0.001) return;
+      const xScale = Number(canvas.dataset.baseWidth) / paper.widthMm;
+      const yScale = Number(canvas.dataset.baseHeight) / paper.heightMm;
+      if (resize) {
+        const edited = engine.resizeFromCorner(object, dx, dy, snap);
+        const box = advancedLabelBox(key, element);
+        const dw = edited.widthMm - object.widthMm, dh = edited.heightMm - object.heightMm;
+        element.x += (edited.xMm - object.xMm + (box ? 0 : dw / 2)) * xScale;
+        element.y += (edited.yMm - object.yMm + (box ? 0 : dh * 0.8)) * yScale;
+        element.width += dw * xScale;
+        if (box) element.height += dh * yScale;
+        else {
+          const options = getOptions();
+          const fontScale = key === 'price' ? options.priceScale : key === 'name' ? options.nameScale : 1;
+          element.size += dh * 0.72 * yScale / fontScale;
+        }
+      } else {
+        element.x += snap(dx) * xScale;
+        element.y += snap(dy) * yScale;
+      }
+      element.layoutVersion = 2;
+      if (advancedLabelQr(key, element)) element.freePlacement = true;
+    };
+    canvas.addEventListener('pointermove', (event) => {
+      if (dragState?.pointerId !== event.pointerId) return;
+      moveDrag(event);
+      syncElementControls();
+      queueGesturePreview();
+      event.preventDefault();
+    });
+    const stopDrag = (event) => {
+      if (dragState?.pointerId !== event.pointerId) return;
+      if (event.type === 'pointerup') {
+        moveDrag(event);
+        rememberCanvasLayout();
+      } else editorLayout[dragState.key] = dragState.before;
+      dragState = null;
+      syncElementControls();
+      queueGesturePreview();
+    };
     canvas.addEventListener('pointerup', stopDrag);
     canvas.addEventListener('pointercancel', stopDrag);
+    canvas.addEventListener('lostpointercapture', stopDrag);
     syncElementControls();
 
     // Apply template logic
@@ -11739,6 +11827,7 @@ function parseMoney(value) {
 	          const universalPaper = universalDoc?.paper || null;
 	          const objectIds = {};
 	          editorLayout = universalDoc ? legacyLayoutFromUniversalDocument(universalDoc, objectIds) : normalizedLabelLayout(tpl.layout);
+            syncLayerOptions();
 	          if (!tpl.layout && !universalDoc) {
 	            const legacyOffset = Number(tpl.yOffsetAdj || 0);
 	            Object.values(editorLayout).forEach((element) => { element.y = Number(element.y || 0) + legacyOffset; });
@@ -11786,6 +11875,8 @@ function parseMoney(value) {
           if (universalDoc) {
             $('#labelCopies').value = universalDoc.quantity;
             $('#labelStartSlot').value = universalDoc.startSlot;
+            usedPrintSlots.clear();
+            (universalDoc.usedSlots || []).forEach(slot => usedPrintSlots.add(slot));
             const baseline = getOptions();
             canonicalDraft = { document:universalDoc, objectIds, baseline };
             canvasHistory = [JSON.stringify(editorLayout)];
@@ -12149,6 +12240,10 @@ function parseMoney(value) {
 	    const applyPaperType = () => {
 	      const preset = LABEL_PAPER_PRESETS[$('#labelPaperType').value];
 	      if (!preset?.width) return updateSheetPreview();
+          const artwork = canonicalDraft || activeTemplateId || canvasHistoryIndex > 0
+            ? universalDocumentFromAdvancedState(product, getOptions(), Number($('#labelCopies').value)) : null;
+          const adapt = artwork && (preset.width !== artwork.paper.widthMm || preset.height !== artwork.paper.heightMm)
+            && confirm('¿Adaptar las posiciones y tamaños al nuevo adhesivo? Pulsa Cancelar para conservar las medidas del diseño.');
 	      $('#labelWidthMm').value = preset.width;
 	      $('#labelHeightMm').value = preset.height;
 	      $('#labelMediaWidth').value = preset.mediaWidth || 0;
@@ -12172,7 +12267,19 @@ function parseMoney(value) {
 	        : preset.height <= 35
 	          ? 'qr-name'
 	          : 'qr-price';
-	      applyPreset(recommendedPreset, false);
+          if (artwork) {
+            const next = universalDocumentFromAdvancedState(product, { ...getOptions(), canonicalDraft:null });
+            const engine = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
+            const objects = engine.resizeDesign(artwork, next.paper, adapt);
+            const draft = { ...artwork, paper:next.paper, objects };
+            const objectIds = {};
+            editorLayout = legacyLayoutFromUniversalDocument(draft, objectIds);
+            canonicalDraft = { document:draft, objectIds, baseline:getOptions() };
+            syncLayerOptions();
+            syncElementControls();
+            canvasHistory = [JSON.stringify(editorLayout)];
+            canvasHistoryIndex = 0;
+          } else applyPreset(recommendedPreset, false);
 	      loadCalibrationIntoForm();
 	      updatePreview();
 	    };
@@ -12515,6 +12622,10 @@ function parseMoney(value) {
       renderOptions
     };
   }
+  const advancedLabelBox = (key, element) => ['qr','barcode','logo','image'].includes(key)
+    || ['qr','barcode','image'].includes(element?.universalType);
+  const advancedLabelQr = (key, element) => key === 'qr' || element?.universalType === 'qr';
+
   function legacyLayoutFromUniversalDocument(sourceDocument = {}, objectIds = {}) {
     const canvas = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     if (!canvas) return normalizedLabelLayout();
@@ -12526,16 +12637,18 @@ function parseMoney(value) {
     Object.keys(layout).forEach((key) => { layout[key].visible = false; });
     const keyForType = { qr:'qr', barcode:'barcode', name:'name', price:'price', sku:'code', text:'customText', image:'image' };
     documentModel.objects.forEach((object) => {
-      const key = Object.hasOwn(layout, object.id) ? object.id : keyForType[object.type];
-      if (!key || !layout[key] || Object.hasOwn(objectIds, key)) return;
+      const preferred = Object.hasOwn(layout, object.id) ? object.id : keyForType[object.type];
+      const isExtra = !preferred || Object.hasOwn(objectIds, preferred);
+      const key = isExtra ? `ulc-layer-${object.id}` : preferred;
       objectIds[key] = object.id;
       const width = object.widthMm / Math.max(1, paper.widthMm) * baseWidth;
       const height = object.heightMm / Math.max(1, paper.heightMm) * baseHeight;
       const originX = object.xMm / Math.max(1, paper.widthMm) * baseWidth;
       const originY = object.yMm / Math.max(1, paper.heightMm) * baseHeight;
-      const isBox = ['qr','barcode','logo','image'].includes(key);
+      const isBox = ['qr','barcode','image'].includes(object.type);
       layout[key] = {
         ...layout[key],
+        ...(isExtra ? { universalType:object.type, text:object.text, imageData:object.imageData } : {}),
         visible:object.visible !== false,
         locked:object.locked === true,
         rotation:object.rotation || 0,
@@ -12688,10 +12801,10 @@ function parseMoney(value) {
     const width = Math.round(options.widthMm * (260 / 60));
     const height = Math.round(options.heightMm * (380 / 88));
     return Object.entries(layout).map(([key, element]) => {
-      const box = ['qr','barcode','logo','image'].includes(key);
-      const type = { code:'sku', logo:'image' }[key] || (box || ['name','price'].includes(key) ? key : 'text');
-      const text = textFor[key];
-      const imageData = key === 'logo' ? safeImageSrc(options.businessLogo)
+      const box = advancedLabelBox(key, element);
+      const type = element.universalType || { code:'sku', logo:'image' }[key] || (box || ['name','price'].includes(key) ? key : 'text');
+      const text = element.universalType ? element.text : textFor[key];
+      const imageData = element.universalType ? element.imageData : key === 'logo' ? safeImageSrc(options.businessLogo)
         : key === 'image' ? safeImageSrc(product.imageData) : '';
       const widthPx = Number(element.width || 20);
       const fontScale = key === 'name' ? Number(options.nameScale || 1) : key === 'price' ? Number(options.priceScale || 1) : 1;
@@ -12699,6 +12812,8 @@ function parseMoney(value) {
       const textOffset = box ? 0 : Number(options.yOffsetAdj || 0);
       return {
         id:key, type, text, imageData, z:element.z, rotation:element.rotation, locked:element.locked,
+        ...(element.layoutVersion === 2 ? { layoutVersion:2 } : {}),
+        ...(element.freePlacement ? { freePlacement:true } : {}),
         visible:element.visible !== false && (type !== 'text' || !!text) && (type !== 'image' || !!imageData)
           && (key !== 'barcode' || options.showBarcode !== false),
         xMm:(element.x - (box ? 0 : widthPx / 2)) * options.widthMm / width,
@@ -12711,7 +12826,7 @@ function parseMoney(value) {
   function reconcileAdvancedLabelDraft(product, options, quantity) {
     const { document:source, objectIds, baseline } = options.canonicalDraft;
     const before = new Map(resolvedAdvancedLayout(product, baseline).map(object => [object.id, object]));
-    const after = resolvedAdvancedLayout(product, options);
+    const after = resolvedAdvancedLayout(product, { ...options, widthMm:baseline.widthMm, heightMm:baseline.heightMm });
     const changes = new Map();
     const added = [];
     for (const candidate of after) {
@@ -12737,7 +12852,7 @@ function parseMoney(value) {
     if (options.qrBgColor !== baseline.qrBgColor) qrStyle.background = options.qrBgColor;
     if (options.qrMargin !== baseline.qrMargin) qrStyle.quietZoneModules = Math.max(4, Math.round(options.qrMargin * 0.625));
     return {
-      ...source, paper, style, qrStyle, renderOptions:null, quantity, startSlot:options.startSlot,
+      ...source, paper, style, qrStyle, renderOptions:null, quantity, startSlot:options.startSlot, usedSlots:options.usedSlots,
       objects:[...source.objects.map(object => ({ ...object, ...changes.get(object.id) })), ...added]
     };
   }
@@ -12747,7 +12862,7 @@ function parseMoney(value) {
     const stored = existing?.universalDocument?.paper;
     const paper = { ...documentModel.paper, xOffsetMm:stored?.xOffsetMm ?? 0, yOffsetMm:stored?.yOffsetMm ?? 0,
       scaleX:stored?.scaleX ?? 1, scaleY:stored?.scaleY ?? 1 };
-    return { ...engine.normalizeDocument({ ...documentModel, paper }), canonicalArtworkVersion:1 };
+    return { ...engine.normalizeDocument({ ...documentModel, paper, usedSlots:[] }), canonicalArtworkVersion:1 };
   }
   function universalDocumentFromAdvancedState(product, options = {}, quantity = 1) {
     const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
@@ -12796,7 +12911,8 @@ function parseMoney(value) {
       },
       objects:resolvedAdvancedLayout(product, options),
       quantity:Math.max(1, Number(quantity) || 1),
-      startSlot:Math.max(1, Number(options.startSlot || 1))
+      startSlot:Math.max(1, Number(options.startSlot || 1)),
+      usedSlots:options.usedSlots
     });
     // Non-schema render metadata (mirrors how priceFormat is attached in prepareLabelPrintJob),
     // read back by buildUniversalLabelPrintNode so colors/QR margin survive the canonical pipeline.
@@ -13156,7 +13272,10 @@ function parseMoney(value) {
     const sourcePriceFormat = sourceDocument?.priceFormat || 'full';
     const sourceRenderOptions = sourceDocument?.renderOptions || null;
     const documentModel = { ...canvasApi.normalizeDocument(sourceDocument), priceFormat:sourcePriceFormat };
-    const documentSnapshot = { ...canvasApi.normalizeDocument(documentModel), priceFormat:sourcePriceFormat };
+    const documentSnapshot = documentModel;
+    if (canvasApi.objectsOutsidePaper(documentSnapshot).some(object => object.type === 'qr' && object.freePlacement)) {
+      throw Object.assign(new Error('El QR quedaría cortado. Ajusta su posición o tamaño en el editor.'), { code:'label-qr-outside' });
+    }
     const groups = Array.isArray(productOrGroups) ? productOrGroups : [{ product: productOrGroups, copies: documentSnapshot.quantity }];
     const singleProduct = groups.length === 1 ? groups[0].product : null;
     const plan = preparedPlan || canvasApi.buildPrintPlan(groups, documentSnapshot, { startSlot: documentSnapshot.startSlot });
@@ -13177,7 +13296,9 @@ function parseMoney(value) {
         cellNode.style.cssText = `position:absolute;left:${cell.xMm}mm;top:${cell.yMm}mm;width:${documentSnapshot.paper.widthMm}mm;height:${documentSnapshot.paper.heightMm}mm;overflow:hidden;`;
         if (cell.status === 'filled') {
           const labelCanvas = document.createElement('canvas');
-          await renderUniversalLabelArtwork(labelCanvas, cell.item.product, documentSnapshot, sourceRenderOptions || {});
+          const renderOptions = sourceRenderOptions?.calibration
+            ? { calibration:{ row:index * plan.rows + cell.row, column:cell.column } } : sourceRenderOptions || {};
+          await renderUniversalLabelArtwork(labelCanvas, cell.item.product, documentSnapshot, renderOptions);
           if (!labelCanvas.width || !labelCanvas.height) throw Object.assign(new Error('La etiqueta se renderizó vacía.'), { code:'universal-render-empty' });
           const image = document.createElement('img');
           image.src = labelCanvas.toDataURL('image/png');
@@ -13199,6 +13320,8 @@ function parseMoney(value) {
     // Preserve priceFormat/renderOptions across normalization — normalizeDocument() only knows
     // the schema fields and silently drops non-schema metadata otherwise (see prepareLabelPrintJob).
     const documentModel = { ...canvasApi.normalizeDocument(sourceDocument), priceFormat:sourceDocument?.priceFormat || 'full', renderOptions:sourceDocument?.renderOptions || null };
+    const validation = window.CLICK360_SMART_PRINT.validatePaperProfile(canvasApi.toPrintPaper(documentModel));
+    if (!validation.valid) throw Object.assign(new Error(validation.errors[0]), { code:'label-paper-invalid' });
     const job = await buildUniversalLabelPrintNode(product, documentModel);
     await waitForLabelPrintNodeReady(job.node);
     const result = await handoffPrint({
@@ -13210,12 +13333,16 @@ function parseMoney(value) {
     }, providerId);
     return { ...job, result };
   }
-  async function printUniversalCalibration(sourceDocument, providerId = 'system') {
+  async function printUniversalCalibration(sourceDocument, rows = 1) {
     const canvasApi = window.CLICK360_UNIVERSAL_LABEL_CANVAS;
     const documentModel = canvasApi.normalizeDocument(sourceDocument);
-    const calibrationProduct = { id:'calibration', name:'Calibración CLICK 360', code:'CAL-001', price:0, qty:1 };
-    const withText = canvasApi.addObject(documentModel, 'text', { text:'Prueba X/Y · mide borde y gap', xMm:2, yMm:Math.max(2, documentModel.paper.heightMm - 8), widthMm:Math.max(10, documentModel.paper.widthMm - 4), heightMm:5 });
-    return printUniversalLabels(calibrationProduct, { ...withText, quantity: Math.max(2, documentModel.paper.columns), startSlot:1 }, providerId);
+    const paper = documentModel.paper.mediaType === 'sheet' ? documentModel.paper : { ...documentModel.paper, rows:1 };
+    const count = paper.columns * Math.min(rows === 3 ? 3 : 1, paper.mediaType === 'sheet' ? paper.rows : 3);
+    const calibration = { ...documentModel, paper, style:{ background:'#ffffff', foreground:'#000000' }, objects:[],
+      quantity:count, startSlot:1, usedSlots:[], renderOptions:{ calibration:true } };
+    const validation = window.CLICK360_SMART_PRINT.validatePaperProfile(canvasApi.toPrintPaper(calibration));
+    if (!validation.valid) return toast(validation.errors[0], 'err');
+    return printUniversalLabels({ id:'calibration', name:'Calibración', code:'CAL' }, calibration);
   }
   function openSimpleLabelModal(product, initialTemplateId = '') {
     const businessId = currentBusiness()?.id || '';
@@ -13463,7 +13590,7 @@ function parseMoney(value) {
         const snapshot = { ...canvasApi.normalizeDocument(universalDocument), priceFormat:universalDocument.priceFormat || 'full' };
         return printUniversalLabels(product, snapshot, providerId);
       },
-      printCalibration:(universalDocument) => printUniversalCalibration(universalDocument),
+      printCalibration:(universalDocument, rows) => printUniversalCalibration(universalDocument, rows),
       openAdvanced:(draft, templateId, profileId) => openAdvancedLabelModal(product, templateId, { advancedOnly:true, draft, profileId })
     });
   }

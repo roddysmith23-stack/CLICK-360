@@ -1913,14 +1913,29 @@ body.has-modal #floatingCalcBtn{opacity:0!important;pointer-events:none!importan
 .ulcViewport{display:flex;align-items:flex-start;padding:28px 16px 16px 34px;touch-action:pan-x pan-y}
 .ulcStage{margin-inline:auto}
 .ulcArtwork{position:absolute;inset:0;pointer-events:none}
-.ulcArtwork .ulcObject{pointer-events:auto}
+.ulcArtwork .ulcObject{pointer-events:auto;touch-action:none}
+.ulcArtwork .ulcObject.outside{outline:1px dashed #ff9a61}
+.ulcArtwork .ulcObject.selected{outline:2px solid #e8ba50}
+.ulcArtwork [data-ulc-handle][hidden],#ulcFitObject[hidden],#ulcProperties[hidden]{display:none}
+.ulcCalibrationActions{display:grid;gap:8px;margin-top:8px}
+.ulcCalibrationActions .btn{min-height:44px;white-space:normal}
+.ulcCalibrationActions .btn[hidden]{display:none}
+.ulcPaperSurface:after{content:"";position:absolute;inset:4%;border:1px dashed #757575;pointer-events:none}
+.ulcStage[data-shape="circle"] .ulcPaperSurface{border-radius:50%}
+.ulcStage[data-shape="circle"] .ulcPaperSurface:after{border-radius:50%}
+.labelPreviewDisclosure .labelPreviewSticky{position:static!important}
+.labelSheetPreview .labelPreviewCells img{width:100%;height:100%;display:block}
+#ulcPaperIssue{color:#ffba8d}
+.ulcLayers{grid-column:1}
+#ulcFitObject{white-space:normal;min-height:36px}
 #ulcFitScreen{font-size:11px;min-height:28px;padding:4px 9px}
 .ulcSheet{flex:none;max-height:36%;overflow:auto;padding:4px 12px;border-top:1px solid var(--line)}
 .ulcSheet>summary{cursor:pointer}
 #ulcSheetPages{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
 .ulcSheetPage{position:relative;background:#eee;color:#151515;overflow:hidden}
 .ulcSheetPage span{position:absolute;display:grid;place-items:center;border:1px solid #8a8a8a;overflow:hidden;font-size:11px}
-.ulcSheetPage span[data-status="filled"]{background:#f3d181;border-color:#7b5e25}
+.ulcSheetPage span[data-status="filled"]{background:#fff;border-color:#7b5e25}
+.ulcSheetPage img{display:block;width:100%;height:100%;object-fit:fill}
 @media(max-height:580px){
   .universalLabelCanvasModal{display:flex;flex-direction:column}
   .ulcHeader{flex:none;padding-block:6px}

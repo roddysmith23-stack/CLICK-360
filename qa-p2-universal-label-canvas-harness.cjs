@@ -65,10 +65,42 @@ const aligned = canvas.alignObjects(duplicated, ['name-main', copy.id], 'center'
 const firstCenter = aligned.objects.find((object) => object.id === 'name-main').xMm + aligned.objects.find((object) => object.id === 'name-main').widthMm / 2;
 const copyCenter = aligned.objects.find((object) => object.id === copy.id).xMm + aligned.objects.find((object) => object.id === copy.id).widthMm / 2;
 assert.equal(firstCenter, copyCenter);
-const bounded = canvas.updateObject(physical, 'name-main', { xMm: 999, yMm: 999, widthMm: 999, heightMm: 999 });
+const boundedWidth = physical.paper.widthMm + 4;
+const bounded = canvas.updateObject(physical, 'name-main', { layoutVersion:2, xMm: -3, yMm: 2, widthMm: boundedWidth, heightMm: 6 });
 const boundedObject = bounded.objects.find((object) => object.id === 'name-main');
-assert.ok(boundedObject.xMm + boundedObject.widthMm <= bounded.paper.widthMm);
-assert.ok(boundedObject.yMm + boundedObject.heightMm <= bounded.paper.heightMm);
+assert.equal(boundedObject.xMm, -3);
+assert.equal(boundedObject.widthMm, boundedWidth);
+assert.ok(canvas.objectsOutsidePaper(bounded).some(object => object.id === boundedObject.id));
+assert.deepEqual(canvas.normalizeDocument(bounded), bounded);
+
+// Preserve the old fit for saved material and opt into exact coordinates only after editing.
+const legacyBounded = canvas.updateObject(physical, 'name-main', { xMm:-3, widthMm:boundedWidth });
+const legacyName = legacyBounded.objects.find(object => object.id === 'name-main');
+assert.equal(legacyName.xMm, 0);
+assert.equal(legacyName.widthMm, physical.paper.widthMm);
+const localSnap = value => value;
+const tilted = { id:'resize', type:'name', xMm:11, yMm:17, widthMm:18, heightMm:5, rotation:32, visible:true };
+const carrier = canvas.normalizePaper({ widthMm:40, heightMm:60, contentRotation:90, scaleX:1.1, scaleY:0.95 });
+const anchor = canvas.objectOutputCorners(tilted, carrier)[0];
+const resized = { ...tilted, ...canvas.resizeFromCorner(tilted, 3, 8, localSnap) };
+const afterAnchor = canvas.objectOutputCorners(resized, carrier)[0];
+assert.ok(Math.hypot(afterAnchor.xMm - anchor.xMm, afterAnchor.yMm - anchor.yMm) < 1e-8);
+const square = canvas.resizeFromCorner({ ...tilted, type:'qr', widthMm:18, heightMm:18 }, 4, -3, localSnap);
+assert.equal(square.widthMm, square.heightMm);
+
+for (const [width,height] of [[210,297], [215.9,279.4]]) {
+  const paper = canvas.toPrintPaper({ paper:{ widthMm:40, heightMm:25, mediaType:'sheet', mediaWidthMm:width, mediaHeightMm:height, orientation:'landscape' } });
+  const sheet = core.resolvePhysicalMedia(paper);
+  assert.equal(sheet.widthMm, height);
+  assert.equal(sheet.heightMm, width);
+}
+const experimental = canvas.toPrintPaper({ paper: { widthMm:40, heightMm:25, mediaWidthMm:85, mediaType:'roll-2',
+  columns:2, gapXmm:3, gapYmm:3, marginLeftMm:1, marginRightMm:1, pitchMm:28, contentRotation:90, orientation:'landscape' } });
+const roll = core.resolvePhysicalMedia(experimental);
+assert.equal(roll.widthMm, 85);
+assert.equal(roll.heightMm, 28);
+assert.equal(core.validatePaperProfile({ ...experimental, pitchMm:24 }).valid, false);
+assert.equal(core.validatePaperProfile({ ...experimental, mediaWidthMm:84 }).valid, false);
 
 const groups = [{ product: { id: 'p-synthetic', name: 'Producto QA', code: 'QA-001', price: 10 }, copies: 3 }];
 const plan = canvas.buildPrintPlan(groups, physical, { startSlot: 2 });
