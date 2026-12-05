@@ -33,6 +33,7 @@
       let printResult = null;
       let sequence = 0;
       let deletedTemplates = 0;
+      let failNextSave = false;
       const clone = (value) => JSON.parse(JSON.stringify(value));
       const showModal = (html) => {
         document.getElementById('modalRoot').innerHTML = `<div class="modalOverlay show"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
@@ -122,7 +123,8 @@
         product: clone(product),
         state: () => ({ messages:clone(messages), errors:clone(errors), templates:clone(templates), profiles:clone(profiles), deletedTemplates, print:clone(printResult), overflow:document.documentElement.scrollWidth > document.documentElement.clientWidth }),
         plan: () => printResult?.fingerprint || '',
-        initial: clone(initial)
+        initial: clone(initial),
+        failNextSave: () => { failNextSave = true; }
       };
       window.CLICK360_UNIVERSAL_LABEL_EDITOR.open({
         product,
@@ -135,6 +137,7 @@
         getTemplates:() => templates,
         getProfiles:() => profiles,
         saveTemplate:async (name, documentModel, id='') => {
+          if (failNextSave) { failNextSave = false; throw new Error('Escritura de prueba interrumpida.'); }
           const saved = { id:id || `template-${++sequence}`, name, priceFormat:documentModel.priceFormat, universalDocument:canvasEngine.normalizeDocument(documentModel) };
           const index = templates.findIndex((item) => item.id === saved.id);
           if (index >= 0) templates[index] = saved; else templates.push(saved);

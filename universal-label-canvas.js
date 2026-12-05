@@ -146,7 +146,8 @@
       scaleX: clamp(input.scaleX, 0.8, 1.2, 1),
       scaleY: clamp(input.scaleY, 0.8, 1.2, 1),
       dpi: Math.max(72, Math.trunc(clamp(input.dpi || input.nominalDpi, 72, 1200, 203))),
-      orientation: input.orientation === 'landscape' ? 'landscape' : 'portrait',
+      orientation: input.orientation === 'landscape' || (input.orientation == null && mediaType === 'sheet'
+        && Number(input.mediaWidthMm) > Number(input.mediaHeightMm)) ? 'landscape' : 'portrait',
       // Additive, backward-compatible: legacy advanced-wizard physical knobs, unchanged defaults
       // for every document that doesn't set them (shape:'rounded' and contentRotation:0 render
       // identically to the pre-existing behavior — see renderLabelToCanvas).
@@ -160,11 +161,12 @@
     const legacyWidth = Math.max(1, number(object.width, 40));
     const legacyHeight = Math.max(1, number(object.height || object.size, 12));
     const hasMillimeters = ['xMm', 'yMm', 'widthMm', 'heightMm'].some((key) => Object.prototype.hasOwnProperty.call(object, key));
+    const preserveGeometry = object.layoutVersion === 2;
     const widthMm = hasMillimeters
-      ? clamp(object.widthMm, 2, paper.widthMm, Math.min(20, paper.widthMm))
+      ? clamp(object.widthMm, 2, preserveGeometry ? 1000 : paper.widthMm, Math.min(20, paper.widthMm))
       : clamp(legacyWidth / legacyBase.width * paper.widthMm, 2, paper.widthMm, Math.min(20, paper.widthMm));
     const heightMm = hasMillimeters
-      ? clamp(object.heightMm, 2, paper.heightMm, type === 'text' ? 5 : Math.min(20, paper.heightMm))
+      ? clamp(object.heightMm, 2, preserveGeometry ? 1000 : paper.heightMm, type === 'text' ? 5 : Math.min(20, paper.heightMm))
       : clamp(legacyHeight / legacyBase.height * paper.heightMm, 2, paper.heightMm, type === 'text' ? 5 : Math.min(20, paper.heightMm));
     // r37.1 (P0-B, QR professional rules): a QR must never stretch --
     // width and height are forced equal (the smaller of the two computed
@@ -175,10 +177,10 @@
     const finalWidthMm = squareSizeMm ?? widthMm;
     const finalHeightMm = squareSizeMm ?? heightMm;
     const xMm = hasMillimeters
-      ? clamp(object.xMm, 0, Math.max(0, paper.widthMm - finalWidthMm), 0)
+      ? clamp(object.xMm, preserveGeometry ? -1000 : 0, preserveGeometry ? 1000 : paper.widthMm - finalWidthMm, 0)
       : legacyToMm(object.x, Math.max(0, paper.widthMm - finalWidthMm), legacyBase.width, 0);
     const yMm = hasMillimeters
-      ? clamp(object.yMm, 0, Math.max(0, paper.heightMm - finalHeightMm), 0)
+      ? clamp(object.yMm, preserveGeometry ? -1000 : 0, preserveGeometry ? 1000 : paper.heightMm - finalHeightMm, 0)
       : legacyToMm(object.y, Math.max(0, paper.heightMm - finalHeightMm), legacyBase.height, 0);
     return {
       id: safeId(object.id, `${type}-${index + 1}`),
@@ -190,6 +192,8 @@
       widthMm: finalWidthMm,
       heightMm: finalHeightMm,
       rotation: clamp(object.rotation, -180, 180, 0),
+      ...(preserveGeometry ? { layoutVersion:2 } : {}),
+      ...(type === 'qr' && object.freePlacement === true ? { freePlacement:true } : {}),
       locked: object.locked === true,
       visible: object.visible !== false,
       z: Math.max(0, Math.trunc(number(object.z, index)))
@@ -242,6 +246,9 @@
       objects: sourceObjects.map((object, index) => normalizeObject(object, index, paper, legacyBase)).sort((a, b) => a.z - b.z),
       quantity: Math.max(1, Math.trunc(clamp(input.quantity || input.copies, 1, 500, 1))),
       startSlot: Math.max(1, Math.trunc(clamp(input.startSlot, 1, Math.max(1, paper.columns * paper.rows), 1))),
+      usedSlots: Array.isArray(input.usedSlots)
+        ? [...new Set(input.usedSlots.filter((slot) => Number.isInteger(slot) && slot >= 1 && slot <= paper.columns * paper.rows))].sort((a, b) => a - b)
+        : [],
       gridMm: input.gridMm === 0 ? 0 : clamp(input.gridMm, 0.5, 20, 2),
       snap: input.snap !== false
     };
@@ -287,7 +294,7 @@
   }
   function deleteObjects(document, ids = []) {
     const next = clone(document);
-    next.objects = next.objects.filter((entry) => !ids.includes(entry.id));
+    next.objects = next.objects.filter((entry) => entry.locked || !ids.includes(entry.id));
     return normalizeDocument(next);
   }
   function duplicateObject(document, id) {
@@ -320,24 +327,29 @@
   }
   function arrangeObject(document, id, direction = 'front') {
     const next = clone(document);
-    const target = next.objects.find((entry) => entry.id === id);
-    if (!target) return next;
-    target.z = direction === 'back' ? Math.min(...next.objects.map((entry) => entry.z)) - 1 : Math.max(...next.objects.map((entry) => entry.z)) + 1;
+    const index = next.objects.findIndex((entry) => entry.id === id);
+    if (index < 0 || next.objects[index].locked) return next;
+    const [target] = next.objects.splice(index, 1);
+    if (direction === 'back') next.objects.unshift(target);
+    else next.objects.push(target);
+    next.objects.forEach((entry, z) => { entry.z = z; });
     return normalizeDocument(next);
   }
 
   function toPrintPaper(document) {
     const paper = normalizeDocument(document).paper;
-    const gapVerticalMm = paper.pitchMm > paper.heightMm
+    const gapVerticalMm = paper.pitchMm >= paper.heightMm
       ? Number((paper.pitchMm - paper.heightMm).toFixed(3))
       : paper.gapYmm;
+    const swapSheetAxes = paper.mediaType === 'sheet' && paper.mediaWidthMm > 0 && paper.mediaHeightMm > 0
+      && (paper.orientation === 'landscape' ? paper.mediaWidthMm < paper.mediaHeightMm : paper.mediaWidthMm > paper.mediaHeightMm);
     return {
       id: paper.id,
       mediaType: paper.mediaType,
       labelWidthMm: paper.widthMm,
       labelHeightMm: paper.heightMm,
-      mediaWidthMm: paper.mediaWidthMm,
-      mediaHeightMm: paper.mediaHeightMm,
+      mediaWidthMm: swapSheetAxes ? paper.mediaHeightMm : paper.mediaWidthMm,
+      mediaHeightMm: swapSheetAxes ? paper.mediaWidthMm : paper.mediaHeightMm,
       columns: paper.columns,
       rows: paper.rows,
       gapHorizontalMm: paper.gapXmm,
@@ -349,6 +361,8 @@
       xOffsetMm: paper.xOffsetMm,
       yOffsetMm: paper.yOffsetMm,
       nominalDpi: paper.dpi,
+      pitchMm:paper.mediaType === 'sheet' ? 0 : paper.pitchMm,
+      shape:paper.shape,
       status: 'provisional',
       measurementsConfirmed: false
     };
@@ -357,7 +371,7 @@
     const engine = root.CLICK360_SMART_PRINT;
     if (!engine?.buildSheetPlan) return { valid: false, errors: ['El motor físico no está disponible.'], pages: [], count: 0 };
     const normalized = normalizeDocument(document);
-    return engine.buildSheetPlan(groups, toPrintPaper(normalized), { startSlot: options.startSlot || normalized.startSlot, usedSlots: options.usedSlots });
+    return engine.buildSheetPlan(groups, toPrintPaper(normalized), { startSlot: options.startSlot || normalized.startSlot, usedSlots: options.usedSlots ?? normalized.usedSlots });
   }
   function planFingerprint(plan = {}) {
     return [plan.mediaType, plan.count, plan.columns, plan.rows, plan.capacity, ...(plan.pages || []).flatMap((page) => page.cells || []).map((cell) => `${cell.page || ''}:${cell.slot}:${cell.status}:${cell.xMm}:${cell.yMm}`)].join('|');
@@ -388,10 +402,16 @@
     const footprint = Math.abs(Math.cos(angle)) + Math.abs(Math.sin(angle));
     const scaleX = paper.scaleX || 1, scaleY = paper.scaleY || 1;
     const size = Math.min(object.widthMm, object.heightMm) * Math.min(scaleX, scaleY);
+    const cx = (object.xMm + object.widthMm / 2) * scaleX;
+    const cy = (object.yMm + object.heightMm / 2) * scaleY;
+    if (object.freePlacement || object.xMm < 0 || object.yMm < 0
+      || object.xMm + object.widthMm > paper.widthMm || object.yMm + object.heightMm > paper.heightMm) {
+      return { ...object, xMm:cx - size / 2, yMm:cy - size / 2, widthMm:size, heightMm:size };
+    }
     const side = Math.min(size, paper.widthMm / footprint, paper.heightMm / footprint);
     const radius = side * footprint / 2;
-    const x = clamp((object.xMm + object.widthMm / 2) * scaleX, radius, paper.widthMm - radius, radius);
-    const y = clamp((object.yMm + object.heightMm / 2) * scaleY, radius, paper.heightMm - radius, radius);
+    const x = clamp(cx, radius, paper.widthMm - radius, radius);
+    const y = clamp(cy, radius, paper.heightMm - radius, radius);
     return { ...object, xMm:x - side / 2, yMm:y - side / 2, widthMm:side, heightMm:side };
   }
 
@@ -409,6 +429,60 @@
     const [localX, localY] = ({ 90:[y,-x], 180:[-x,-y], 270:[-y,x] })[rotation] || [x,y];
     return { xMm:(cx + localX) / paper.scaleX, yMm:(cy + localY) / paper.scaleY };
   }
+  function rotatePoint(x, y, degrees) {
+    const radians = degrees * Math.PI / 180;
+    const cos = Math.cos(radians), sin = Math.sin(radians);
+    return { xMm:x * cos - y * sin, yMm:x * sin + y * cos };
+  }
+
+  function objectOutputCorners(object, paper) {
+    const isQr = object.type === 'qr';
+    const box = isQr ? fitQrBox(object, paper) : object;
+    const sx = isQr ? 1 : paper.scaleX, sy = isQr ? 1 : paper.scaleY;
+    const centerX = (box.xMm + box.widthMm / 2) * sx;
+    const centerY = (box.yMm + box.heightMm / 2) * sy;
+    const cx = paper.widthMm / 2, cy = paper.heightMm / 2;
+    const transform = contentTransform(paper);
+    return [[-1,-1], [1,-1], [1,1], [-1,1]].map(([x, y]) => {
+      const corner = rotatePoint(x * box.widthMm / 2, y * box.heightMm / 2, box.rotation);
+      const out = rotatePoint(centerX + corner.xMm * sx - cx, centerY + corner.yMm * sy - cy, transform.rotation);
+      return { xMm:cx + out.xMm * transform.scale, yMm:cy + out.yMm * transform.scale };
+    });
+  }
+
+  function objectsOutsidePaper(document) {
+    const { paper } = document;
+    return document.objects.filter((object) => object.visible && objectOutputCorners(object, paper).some(({ xMm, yMm }) => {
+      if (paper.shape === 'circle') return (2 * xMm / paper.widthMm - 1) ** 2 + (2 * yMm / paper.heightMm - 1) ** 2 > 1.001;
+      return xMm < -0.001 || yMm < -0.001 || xMm > paper.widthMm + 0.001 || yMm > paper.heightMm + 0.001;
+    }));
+  }
+
+  function resizeDesign(document, paper, adapt) {
+    const sx = paper.widthMm / document.paper.widthMm, sy = paper.heightMm / document.paper.heightMm;
+    return document.objects.map(object => {
+      if (!adapt) return { ...object, layoutVersion:2 };
+      const w = object.type === 'qr' ? Math.min(sx, sy) : sx;
+      const h = object.type === 'qr' ? Math.min(sx, sy) : sy;
+      return {
+        ...object, layoutVersion:2, xMm:(object.xMm + object.widthMm / 2) * sx - object.widthMm * w / 2,
+        yMm:(object.yMm + object.heightMm / 2) * sy - object.heightMm * h / 2, widthMm:object.widthMm * w, heightMm:object.heightMm * h
+      };
+    });
+  }
+
+  function resizeFromCorner(object, dx, dy, snap) {
+    const local = rotatePoint(dx, dy, -object.rotation);
+    let width = Math.max(2, Math.min(1000, snap(object.widthMm + local.xMm)));
+    let height = Math.max(2, Math.min(1000, snap(object.heightMm + local.yMm)));
+    if (object.type === 'qr') {
+      width = height = Math.abs(local.xMm) >= Math.abs(local.yMm) ? width : height;
+    }
+    const dw = width - object.widthMm, dh = height - object.heightMm;
+    const centerDelta = rotatePoint(dw / 2, dh / 2, object.rotation);
+    return { widthMm:width, heightMm:height, xMm:object.xMm + centerDelta.xMm - dw / 2, yMm:object.yMm + centerDelta.yMm - dh / 2 };
+  }
+
   function drawQr(ctx, value, x, y, width, height, qrStyle = {}) {
     if (typeof root.qrcode !== 'function') return false;
     try {
@@ -438,6 +512,35 @@
       return true;
     } catch { return false; }
   }
+  function drawCalibration(ctx, paper, pxPerMm, calibration) {
+    const { widthMm:width, heightMm:height } = paper;
+    const margin = Math.min(2, width / 8, height / 8);
+    ctx.scale(pxPerMm * paper.scaleX, pxPerMm * paper.scaleY);
+    ctx.lineWidth = 0.2;
+    ctx.strokeStyle = ctx.fillStyle = '#000';
+    ctx.strokeRect(margin, margin, width - 2 * margin, height - 2 * margin);
+    ctx.beginPath();
+    const cross = (x, y) => {
+      ctx.moveTo(x - 1, y); ctx.lineTo(x + 1, y);
+      ctx.moveTo(x, y - 1); ctx.lineTo(x, y + 1);
+    };
+    cross(margin, margin); cross(width - margin, margin);
+    cross(margin, height - margin); cross(width - margin, height - margin);
+    const y = height * 0.58, x = margin + 1;
+    const ruleLength = Math.min(20, Math.floor((width - x - margin) / 10) * 10);
+    for (let mark = 0; mark <= ruleLength; mark += 1) {
+      ctx.moveTo(x + mark, y);
+      ctx.lineTo(x + mark, y + (mark % 10 === 0 ? 1.5 : 0.65));
+    }
+    ctx.moveTo(x, y); ctx.lineTo(x + ruleLength, y);
+    ctx.stroke();
+    ctx.font = '2.4px Arial';
+    ctx.fillText(`Fila ${calibration.row} · Col. ${calibration.column}`, x, height * 0.29, width - 2 * x);
+    ctx.fillText(`${width} × ${height} mm · avance ↓`, x, height * 0.45, width - 2 * x);
+    ctx.fillText('L', x, height - margin - 0.5);
+    ctx.fillText('R', width - x - 1.7, height - margin - 0.5);
+    if (ruleLength) ctx.fillText(`${ruleLength} mm`, x + 1, Math.min(height - margin - 1, y + 4), width - 2 * x - 1);
+  }
   async function renderLabelToCanvas(canvas, input, data = {}, options = {}) {
     const document = normalizeDocument(input);
     const paper = document.paper;
@@ -466,19 +569,28 @@
     canvas.dataset.heightMm = String(paper.heightMm);
     canvas.dataset.renderer = 'universal-mm-v2';
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.fillStyle = background;
+    ctx.save();
     if (paper.shape === 'circle') {
-      ctx.save();
       ctx.beginPath();
       ctx.ellipse(canvas.width / 2, canvas.height / 2, canvas.width / 2, canvas.height / 2, 0, 0, Math.PI * 2);
       ctx.clip();
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (options.calibration) {
+      drawCalibration(ctx, paper, pxPerMm, options.calibration);
       ctx.restore();
-    } else {
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return { widthPx: canvas.width, heightPx: canvas.height, widthMm: paper.widthMm, heightMm: paper.heightMm };
     }
     const payload = String(data.qrPayload || data.product?.code || data.product?.id || 'CLICK360');
-    ctx.save();
+    if (paper.contentRotation) {
+      const cx = paper.widthMm * pxPerMm / 2, cy = paper.heightMm * pxPerMm / 2;
+      const { rotation, scale } = contentTransform(paper);
+      ctx.translate(cx, cy);
+      ctx.rotate(rotation * Math.PI / 180);
+      ctx.scale(scale, scale);
+      ctx.translate(-cx, -cy);
+    }
     ctx.scale(paper.scaleX, paper.scaleY);
     for (const object of document.objects.filter((entry) => entry.visible).sort((a, b) => a.z - b.z)) {
       if (object.type === 'qr') {
@@ -516,21 +628,6 @@
       }
     }
     ctx.restore();
-    if (paper.contentRotation) {
-      const rotated = canvas.ownerDocument.createElement('canvas');
-      rotated.width = canvas.width; rotated.height = canvas.height;
-      rotated.getContext('2d').drawImage(canvas, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = background;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.save();
-      ctx.translate(canvas.width / 2, canvas.height / 2);
-      const { rotation, scale } = contentTransform(paper);
-      ctx.rotate(rotation * Math.PI / 180);
-      ctx.scale(scale, scale);
-      ctx.drawImage(rotated, -canvas.width / 2, -canvas.height / 2);
-      ctx.restore();
-    }
     return { widthPx: canvas.width, heightPx: canvas.height, widthMm: paper.widthMm, heightMm: paper.heightMm };
   }
 
@@ -538,6 +635,6 @@
     VERSION, OBJECT_TYPES, MM_PER_INCH, normalizePaper, normalizeObject, normalizeDocument, normalizeLegacyLayout, defaultsForPaper,
     normalizeStyle, normalizeQrStyle, normalizeBarcodeStyle, validateQrDesign,
     createHistory, commit, undo, redo, updateObject, addObject, deleteObjects, duplicateObject, alignObjects, arrangeObject,
-    toPrintPaper, buildPrintPlan, planFingerprint, fitQrBox, contentTransform, fromOutputPoint, renderLabelToCanvas
+    toPrintPaper, buildPrintPlan, planFingerprint, fitQrBox, contentTransform, fromOutputPoint, objectOutputCorners, objectsOutsidePaper, resizeDesign, resizeFromCorner, renderLabelToCanvas
   });
 })(typeof window !== 'undefined' ? window : globalThis);

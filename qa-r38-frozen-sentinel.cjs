@@ -2,10 +2,10 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),{execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const base='7155238b4e0097c136d9ae9f4be291f25697f012';
-// Reviewed label-only changes retain an exact freeze on each file.
+// The RC3 editor fixes update these two hashes only. Commercial and print-provider baselines stay pinned.
 const labelDigests=Object.freeze({
-  'universal-label-canvas.js':'adca282d8d405f3b9ee7af018f5e35e67c690f041e38487088110ee7e09cef60',
-  'universal-label-editor.js':'68529b0d402ab7d58ca29a85cf1cdd5647c2dd1eddfd06e562b07c3841c4af69',
+  'universal-label-canvas.js':'a49ac33fb590c791fe21679d9807c8f58959ff9e406a154e0e1e218abf37cc3f',
+  'universal-label-editor.js':'971a40cf19d1c61661d881927adb978fd747b41adc2f378d43913b15dd337436',
 });
 for(const file of ['firestore.rules','worker-data-boundary.js','v16-domain.js','p0-tenant-guard.js',
   'p2-restaurant-domain.js','p2-logistics-domain.js','safe-update.js','access-flow.js',

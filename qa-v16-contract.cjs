@@ -14,7 +14,7 @@ assert(app.includes("e.code === 'click360/permission-denied'"), 'denied worker m
 assert(app.includes('item.total ?? (i.price*i.qty)') || app.includes('i.total ?? (i.price*i.qty)'), 'receipts use frozen line totals');
 assert(app.includes('s.taxRate ?? bizSettings.tax?.rate'), 'receipts use the sale tax rate');
 assert(app.includes('previewGeneration'), 'label previews reject stale asynchronous renders');
-assert(app.includes("mode: resize ? 'resize' : 'move'"), 'label canvas supports drag and resize');
+assert(app.includes("engine.resizeFromCorner(object, dx, dy, snap)") && app.includes("canvas.addEventListener('pointermove'"), 'label canvas supports drag and anchored resize');
 assert(firebase.includes('click360CreateActivationRequest') && firebase.includes('click360SaveLegalAcceptance'), 'activation and legal records persist separately');
 assert(firebase.includes("status: 'trial'") && firebase.includes('FieldValue.serverTimestamp()'), 'new trials are created with server timestamps');
 assert(firebase.includes('function scheduleAccessExpiry(') && firebase.includes('refreshAccountEntitlement(user'), 'active entitlements revalidate and expire while the app remains open');
