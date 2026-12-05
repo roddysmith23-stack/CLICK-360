@@ -392,9 +392,13 @@
       ? paper.marginTopMm + paper.marginBottomMm + paper.rows * paper.labelHeightMm
         + Math.max(0, paper.rows - 1) * paper.gapVerticalMm
       : paper.rows * rowPitchMm;
-    const standardSheet = paper.mediaType === 'sheet' && [[210,297], [215.9,279.4]].some(([w,h]) =>
-      Math.abs(Math.min(paper.mediaWidthMm, paper.mediaHeightMm) - w) <= 0.1
-      && Math.abs(Math.max(paper.mediaWidthMm, paper.mediaHeightMm) - h) <= 0.1);
+    // Only a named sheet preset establishes intent. A legacy custom profile
+    // can still have stale A4 dimensions even when its media type says sheet.
+    const presetSize = paper.id === 'letter-3-column' ? [215.9,279.4]
+      : ['a4-3-column','sheet-2','sheet-3','sheet-small'].includes(paper.id) ? [210,297] : null;
+    const standardSheet = paper.mediaType === 'sheet' && presetSize
+      && Math.abs(Math.min(paper.mediaWidthMm, paper.mediaHeightMm) - presetSize[0]) <= 0.1
+      && Math.abs(Math.max(paper.mediaWidthMm, paper.mediaHeightMm) - presetSize[1]) <= 0.1;
     const declaredWidth = paper.mediaWidthMm > 0 && (standardSheet || paper.mediaWidthMm <= naturalWidthMm * SANITY_FACTOR)
       ? paper.mediaWidthMm : naturalWidthMm;
     const declaredHeight = paper.mediaType === 'sheet' && paper.mediaHeightMm > 0

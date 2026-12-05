@@ -57,7 +57,7 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
 
     const results = {};
-    for (const scenario of ['no_profile', 'modern_profile', 'legacy_profile', 'legacy_profile_2col', 'legacy_profile_stale_a4', 'fresh_origin', 'ambiguous_origin', 'legacy_calibrated', 'legacy_calibration_incompatible']) {
+    for (const scenario of ['no_profile', 'modern_profile', 'legacy_profile', 'legacy_profile_2col', 'legacy_profile_stale_a4', 'named_a4_sparse', 'fresh_origin', 'ambiguous_origin', 'legacy_calibrated', 'legacy_calibration_incompatible']) {
       results[scenario] = await page.evaluate((s) => window.__CLICK360_RUN_SCENARIO__(s), scenario);
     }
     console.log('r33 profile-merge scenario results:', JSON.stringify(results, null, 1));
@@ -86,6 +86,11 @@ try {
     if (results.legacy_profile_stale_a4.prepareError) throw new Error(`legacy_profile_stale_a4: prepareLabelPrintJob threw: ${results.legacy_profile_stale_a4.prepareError}`);
     if (results.legacy_profile_stale_a4.printError) throw new Error(`legacy_profile_stale_a4: print threw: ${results.legacy_profile_stale_a4.printError}`);
     assertPageSize('legacy_profile_stale_a4', results.legacy_profile_stale_a4.pageStyleText, EXPECT_60x40);
+
+    // A sparse A4 sheet is preserved when the saved preset identifies it.
+    assert.equal(results.named_a4_sparse.prepareError, null);
+    assert.equal(results.named_a4_sparse.printError, null);
+    assertPageSize('named_a4_sparse', results.named_a4_sparse.pageStyleText, { widthMm:210, heightMm:297 });
 
     if (results.fresh_origin.resolvedProfileId !== 'prof-shared' || results.fresh_origin.resolvedDriver !== 'Cola térmica de prueba') {
       throw new Error('Fresh origin must recover the unique compatible shared profile and its saved driver');

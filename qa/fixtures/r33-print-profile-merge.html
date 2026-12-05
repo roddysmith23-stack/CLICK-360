@@ -82,6 +82,12 @@
           profiles: [{ id: 'prof-stale', businessId: 'biz-qa', name: 'Perfil con media stale',
             paper: { id: 'custom', mediaType: 'sheet', labelWidthMm: 60, labelHeightMm: 40, mediaWidthMm: 210, mediaHeightMm: 297, columns: 1, rows: 1, gapHorizontalMm: 0, gapVerticalMm: 0, nominalDpi: 203 } }],
           deviceState: { selectedProfileId: 'prof-stale' }
+        },
+        named_a4_sparse: {
+          profiles: [{ id:'prof-a4', businessId:'biz-qa', name:'Hoja A4 de una etiqueta',
+            universalPaper:{ id:'a4-3-column', mediaType:'sheet', widthMm:60, heightMm:40,
+              mediaWidthMm:210, mediaHeightMm:297, columns:1, rows:1, dpi:300 } }],
+          deviceState:{ universalProfileId:'prof-a4' }
         }
       };
 

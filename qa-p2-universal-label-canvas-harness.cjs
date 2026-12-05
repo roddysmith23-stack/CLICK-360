@@ -93,8 +93,8 @@ assert.ok(Math.hypot(afterAnchor.xMm - anchor.xMm, afterAnchor.yMm - anchor.yMm)
 const square = canvas.resizeFromCorner({ ...tilted, type:'qr', widthMm:18, heightMm:18 }, 4, -3, localSnap);
 assert.equal(square.widthMm, square.heightMm);
 
-for (const [width,height] of [[210,297], [215.9,279.4]]) {
-  const paper = canvas.toPrintPaper({ paper:{ widthMm:40, heightMm:25, mediaType:'sheet', mediaWidthMm:width, mediaHeightMm:height, orientation:'landscape' } });
+for (const [id,width,height] of [['a4-3-column',210,297], ['letter-3-column',215.9,279.4]]) {
+  const paper = canvas.toPrintPaper({ paper:{ id, widthMm:40, heightMm:25, mediaType:'sheet', mediaWidthMm:width, mediaHeightMm:height, orientation:'landscape' } });
   const sheet = core.resolvePhysicalMedia(paper);
   assert.equal(sheet.widthMm, height);
   assert.equal(sheet.heightMm, width);
