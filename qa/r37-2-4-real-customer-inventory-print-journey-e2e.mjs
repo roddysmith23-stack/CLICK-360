@@ -525,7 +525,7 @@ async function verifyEditorRoundTrip(page, testEnv, uid, productId) {
   await page.locator('#labelCanvasDuplicate').click();
   const duplicate = await page.locator('#labelElementSelect').inputValue();
   assert(duplicate.startsWith('ulc-layer-'), 'Expert duplicates as an independent selectable layer');
-  assert.match(await page.locator('#labelSelectedElementIndicator').textContent(), /Precio/);
+  assertStrict.match(await page.locator('#labelSelectedElementIndicator').textContent(), /Precio/);
   await page.locator('#labelCanvasUndo').click();
   // A Save As without editing must neither flatten duplicate types nor move
   // artwork through the legacy wizard’s pixel representation.
